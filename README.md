@@ -1,4 +1,81 @@
-# Model usage 0.2.11
+# Model usage 0.2.12
+
+[English](README.md) · [中文](README.zh.md)
+
+**A DSH Web GUI plugin: model-usage statistics for your own DeepSeek Harness.** A sidebar
+entry (“Model usage” / 用量统计) opens a statistics page with **total / month / week / day**
+windows, a multi-model token trend chart (24 buckets per page, hover and click-to-pin,
+grouped exact values, compact K/M/B/T), a day/week history row, and an update dialog whose
+only action is an explicit **Check** over sources you added by hand. It counts only calls
+made after it is enabled, and records no conversation content and no credentials.
+
+## Quick start — which file to download, how to verify it, how to install it
+
+**Release status: no prebuilt package yet.** `v0.2.12` has not been tagged and no GitHub
+Release exists, so there is **nothing to download from Releases right now** — build the
+tarball from this source tree instead. When `v0.2.12` is published, the files to look at are:
+
+| File | What it is |
+|---|---|
+| `local-dsh-model-usage-0.2.12.tgz` | **the installable DSH package**, attached to the `v0.2.12` **Release** |
+| `SHA256SUMS.txt` | its checksum manifest, in the same Release |
+| `Source code (tar.gz / zip)` | **not** a package — GitHub's automatic archive of the tag |
+
+> **Only the `.tgz` attached to a Release is an installable package; GitHub's auto-generated
+> “Source code” archives are not.** They carry no `files`-whitelist check, ship no
+> `SHA256SUMS.txt`, and contain no built `dist/`, so DSH cannot load them as a bundle.
+
+**1. Build the package from source** — needs Node.js 22.18+ (this release was built and
+verified on node `v24.22.3` with npm `11.19.1`) plus a `tar` that can list and extract gzipped
+tarballs. No `npm install`, no lockfile, no build-script approval:
+
+```sh
+npm run build        # gate the sources, emit dist/
+npm run test:all     # host unit + client harness + integration tests
+npm run pack:local   # -> ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz + SHA256SUMS.txt
+```
+
+**2. Verify** — from the directory that holds both files. The manifest stores the bare file
+name after two spaces, so the check keeps working when you move the pair together:
+
+```sh
+sha256sum -c SHA256SUMS.txt
+# expected: local-dsh-model-usage-0.2.12.tgz: OK
+```
+
+**3. Install** — through an official DSH path only: the GUI's **Plugins → Add plugin**
+(tarball / local path), or the CLI:
+
+```sh
+dsh plugin --profile <name> add ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz
+```
+
+Upgrading is **remove the old version first, then add the new tarball**; installing over an
+already-selected bundle fails with `already-installed` and changes nothing. Rollback is the
+same official path with the previous tarball. **Do not install from `main` or from a `github:`
+source**: that makes what you run depend on that day's commits. Nothing in this repository
+installs, enables, disables, restarts or replaces a running service.
+
+- **Applies to DSH:** `>=0.2.2-0 <0.3.0` (`engines.dsh`, checked at install and at startup).
+  Measured here against DSH `0.2.2-rc.3` by static and offline checks only.
+- **Verified / not verified:** the build gates and the offline test suites are reproducible
+  from a clean clone; a real browser render, a real install into a real profile, and the
+  update dialogs' behaviour inside DSH are **not** verified by them — see
+  [What is verified, and what is not](#what-is-verified-and-what-is-not).
+- **Source repository:** `https://github.com/Kliog/dsh-model-usage` — public, `main` is
+  `3f3e6d4612ac6964c8e96fcfd74feb91e266719d`. No tag and no Release has been published yet.
+- **Licence:** MIT, see [LICENSE](LICENSE). Third-party/runtime obligations and the two
+  open attribution items are listed in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
+
+## What this release is
+
+**0.2.12 is a packaging release; the shipped code is the 0.2.11 contract.** The host and the
+client are unchanged from 0.2.11: every route, refusal code, trust gate and dialog described
+below is exactly what 0.2.12 ships. The version exists so this public source tree gets an
+installable artifact of its own, a bilingual download page and CI. **`0.2.11` is deliberately
+skipped as a release number** — it was built in the maintainer's private tree, was never
+published, and these sources differ from it, so it is never rebuilt, republished or replaced.
+See [docs/HISTORY.md](docs/HISTORY.md) and [docs/UPGRADE.md](docs/UPGRADE.md).
 
 Model usage statistics for the DSH web GUI. The plugin adds a sidebar entry
 ("Model usage" / 用量统计) that opens a standalone statistics page with four
@@ -27,12 +104,6 @@ archive of this package, the modal shows that list with a Newer / Current / Olde
 label per row, and the retained preview plus the explicit native confirmation
 still gate every install.
 
-- **What it needs:** a DeepSeek Harness installation (Web GUI) and Node.js 22.18+ to build
-  from source — see [Building and testing](#building-and-testing).
-- **Source repository (planned):** `https://github.com/Kliog/dsh-model-usage` — not created
-  yet; nothing in this tree assumes it exists, and no URL here is required for a build.
-- **Licence:** MIT, see [LICENSE](LICENSE). Third-party/runtime obligations and the two
-  open attribution items are listed in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
 
 ## 0.2.11: one footer Check, explicit sources only, `dir` required on the Host
 
@@ -592,14 +663,16 @@ Every generated file is repo-local and git-ignored:
 
 ```
 dist/                       built by `npm run build` (host copy + wrapped client bundle)
-artifacts/v0.2.11/          built by `npm run pack:local` (tarball + SHA256SUMS.txt)
+artifacts/v0.2.12/          built by `npm run pack:local` (tarball + SHA256SUMS.txt)
 .cache/assembly/            npm cache, temp trees and the isolated probes
 ```
 
 Nothing outside this repository is an input to a build, a test or a pack: no neighbouring
 checkout, no parent directory, no absolute machine path. If a pack is produced here it is a
-rehearsal of the `files` whitelist — publishing a packaged release gets its own version
-number, and an already published 0.2.11 artifact is never silently replaced.
+rehearsal of the `files` whitelist. **No release artifact has been published yet:** 0.2.11
+was built in the maintainer's private tree and is not a published release, and an artifact that
+*is* published is never silently replaced or rebuilt under its own version number — a changed
+package always ships as a new version, from a new tag.
 
 The earlier releases (0.1.0 and 0.2.0 … 0.2.10) are external, read-only fixtures with
 published checksums. They are consulted by one explicitly invoked entry point that needs an
@@ -643,6 +716,13 @@ path appears. See [docs/DETAIL.md](docs/DETAIL.md#the-preview-boundary-an-allowe
 - Captured data is limited to usage metadata: timestamp, provider, model id,
   and token counters. No conversation content, prompts, or credentials are
   stored, and no session identifiers are kept.
+- **Tokens, not money.** Nothing here is priced: the page counts tokens and never converts them
+  to a currency, and it ships no price source. `uncachedInputTokens`, `cacheReadTokens`,
+  `cacheWriteTokens` and `outputTokens` are billed at different rates, so comparing against an
+  invoice means aligning those four separately — and then also the start point above (nothing
+  before activation is recorded), the browser time zone and the calendar month/week/day cut,
+  cache billing and any free tier, and currency or tax. A gap between this page and a bill is
+  not evidence of a billing error.
 - Data is stored locally under the dsh home directory
   (`~/.dsh/model-usage/` by default, or `$DSH_HOME/model-usage/`), never in
   the profile directory and never sent anywhere except the page that asks.
@@ -744,6 +824,28 @@ local-update preview route are unchanged from 0.2.5; 0.2.6 only adds the read-on
 latest route, and — like 0.2.5 — declares no Config, so the patch row carries no
 `config:` key.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request, and again on a `v*` tag:
+clean checkout → `npm run check:base` → `npm run build` → `npm run test:all` →
+`npm run pack:local` → the post-pack `npm test` pass (tarball whitelist, checksum sidecar,
+no stray archives) → `sha256sum -c` in a different directory → the locale `meta.detail`
+declarations resolved against the files actually inside the package → provenance.
+
+**Triggers are graded.** A pull request — including one from a fork — a branch push and a manual
+`workflow_dispatch` **validate only and upload nothing**; storing the package as a workflow
+artifact (`dsh-model-usage-<version>-tag-build`) happens **only** on the push of a `v*` tag whose
+name equals the manifest version, as the final step, after every gate above has passed.
+`scripts/ci-gate.mjs` re-derives that decision on each run: it reads the upload step's own
+condition, evaluates it over a trigger matrix, and rejects the run if the condition is widened, if
+an action stops being pinned to a full commit SHA, or if anything asks for a scope beyond
+`contents: read`. A tag build also refuses when the tag, the manifest version, the artifact
+directory and the tarball name disagree. CI holds **no secrets**, never publishes a Release, never
+installs into a profile and never runs the optional DSH probes; the release history
+(`npm run check:history`) needs the private predecessor fixtures and is therefore **unverified in
+CI**, reported as such rather than skipped as a pass. A missing YAML parser is reported as
+`SKIPPED`, distinct from a parse error, which fails the run.
+
 ## Building and testing
 
 ### Requirements
@@ -767,7 +869,7 @@ npm run test:host      # host unit tests (synthetic fixtures, temporary director
 npm run test:client    # isolated client harness (DOM stubs, no browser)
 npm test               # integration tests against dist/ (node --test test/integration/)
 npm run test:all       # host + client + integration
-npm run pack:local     # build + npm pack into ./artifacts/v0.2.11/ + SHA256SUMS.txt
+npm run pack:local     # build + npm pack into ./artifacts/v0.2.12/ + SHA256SUMS.txt
 ```
 
 Four entry points are deliberately **not** part of build/test/pack:
@@ -792,7 +894,7 @@ npm run install-check                                      # optional DSH profil
   touch a real profile or start a server.
 
 All caches, temporary DSH homes, unpack directories and `TMPDIR` output stay inside
-`./.cache/assembly/`; `dist/` and `./artifacts/v0.2.11/` are the only other outputs, and both
+`./.cache/assembly/`; `dist/` and `./artifacts/v0.2.12/` are the only other outputs, and both
 are git-ignored.
 
 ### What is verified, and what is not
@@ -805,7 +907,7 @@ reporting results.
 The **pack whitelist is a post-pack check**, not one of the above: `npm run pack:local` runs
 `npm pack`, then verifies the tarball listing against the `files` whitelist before writing its
 `SHA256SUMS.txt`, and the three `b4` tarball assertions (whitelist, checksum sidecar, no stray
-archives) only run once `artifacts/v0.2.11/` exists. On a fresh clone they report an explicit
+archives) only run once `artifacts/v0.2.12/` exists. On a fresh clone they report an explicit
 SKIP, so re-run `npm test` after `npm run pack:local` and report the two runs separately — a
 pack check that never ran is unverified, not passed.
 

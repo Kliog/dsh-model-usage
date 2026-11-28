@@ -1,4 +1,8 @@
-# Model usage 0.2.11 — plugin detail
+# Model usage 0.2.12 — plugin detail
+
+*This page documents the 0.2.12 package. 0.2.12 is a packaging release: the host and client
+are the 0.2.11 contract unchanged, so every behaviour described below is exactly what 0.2.11
+introduced and 0.2.12 ships.*
 
 A native statistics page for the DSH web GUI's model usage. The plugin mounts
 one host plugin and one browser panel; there are no agent tools, no model

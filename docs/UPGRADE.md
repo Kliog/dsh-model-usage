@@ -1,4 +1,11 @@
-# Upgrading to 0.2.11 (same package)
+# Upgrading to 0.2.12 (same package)
+
+**0.2.12 first, because it changes what "upgrading" means here:** the host and the client of
+0.2.12 are the 0.2.11 sources unchanged — 0.2.12 exists so the public source tree has an
+installable artifact, a bilingual download page and CI. Upgrading from 0.2.11 (or from any
+0.2.x) is therefore a same-package replace with no behavioural migration at all; everything
+below is the 0.2.11 contract that 0.2.12 carries. **0.2.11 itself was never published as a
+release and is never rebuilt or replaced** — see [HISTORY.md](HISTORY.md).
 
 `@local/dsh-model-usage` 0.2.11 is an **in-place upgrade of the same package
 name**. It is not a second plugin and must not be installed beside 0.2.10, 0.2.9,
@@ -489,7 +496,7 @@ versions; the steps are not version-hardcoded.
    `dsh plugin --profile <profile> add <absolute path to
    artifacts/v<to>/local-dsh-model-usage-<to>.tgz>`, or `plugin_manager install_bundle`.
    This tree's own `npm run pack:local` writes exactly that layout under
-   `artifacts/v0.2.11/`.
+   `artifacts/v0.2.12/`.
 5. Compose/verify before restarting: `dsh --profile <profile> --dump-config`
    must show exactly one `dsh-model-usage` row.
 6. Refresh the page. On 0.2.11 the update dialog opens **empty**: add the source rows by

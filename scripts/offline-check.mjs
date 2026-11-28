@@ -73,7 +73,15 @@ const fail = (message) => { failures.push(message) }
 const need = (condition, message) => { if (!condition) fail(message); return condition }
 
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
-if (pkg.name !== '@local/dsh-model-usage' || pkg.version !== '0.2.11') {
+/**
+ * Identity gate: the package NAME is the contract (an installed profile refers to this
+ * package by it, so it is pinned exactly). The version is NOT a literal here — it comes
+ * from package.json and is checked as a plain X.Y.Z release shape. The rule "this version
+ * has never been released before" belongs to scripts/build.mjs, which owns the single
+ * version source; duplicating a version literal in every probe is how the 0.2.11 gate went
+ * stale at the next bump.
+ */
+if (pkg.name !== '@local/dsh-model-usage' || !/^\d+\.\d+\.\d+$/.test(String(pkg.version))) {
   console.error(`[offline-check] unexpected package identity ${pkg.name}@${pkg.version}`)
   process.exit(1)
 }

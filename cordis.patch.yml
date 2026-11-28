@@ -1,4 +1,4 @@
-# @local/dsh-model-usage 0.2.11 — bundle patch.
+# @local/dsh-model-usage 0.2.12 — bundle patch.
 #
 # This package IS the bundle: the patch inserts one Loader row that mounts
 # this package's host plugin (exports ./dist/index.js -> apply(ctx, config)).
@@ -9,8 +9,16 @@
 # and the SAME row id (`dsh-model-usage`), replacing 0.2.10 (which replaced 0.2.9,
 # which replaced 0.2.8, 0.2.7, 0.2.6, 0.2.5, 0.2.4, 0.2.3, 0.2.2, 0.2.1, 0.2.0 and 0.1.0).
 # Never enable 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.2.5, 0.2.6, 0.2.7, 0.2.8,
-# 0.2.9, 0.2.10 and 0.2.11 side by side: two rows would mount the same route and the
+# 0.2.9, 0.2.10, 0.2.11 and 0.2.12 side by side: two rows would mount the same route and the
 # same ledger observer twice.
+#
+# 0.2.12 changes NO host and NO client behaviour: it is the same discovery surface 0.2.11
+# froze (explicit-only sources, `dir` required, non-scanning metadata, latest retired to 410),
+# released so that the PUBLIC source tree has an installable artifact of its own. 0.2.11 was
+# built in the maintainer's private tree and was never published, and this source tree differs
+# from it — so 0.2.11 is deliberately skipped as a release number and is never rebuilt,
+# republished or replaced. `private: true` stays: the package id is @local/dsh-model-usage and
+# is not published to npm. Upgrade path and the remove-then-install rule are unchanged.
 #
 # Release gate: the host source AND the client are final for 0.2.11. Unlike 0.2.10 this
 # is NOT a client-only release — 0.2.11 deliberately narrows the Host discovery surface

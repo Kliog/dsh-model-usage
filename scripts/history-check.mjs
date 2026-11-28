@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * @local/dsh-model-usage 0.2.11 — release-history check (EXPLICIT entry point).
+ * @local/dsh-model-usage — release-history check (EXPLICIT entry point).
+ * Runs against whatever `package.json` declares as the current version; the frozen
+ * baseline it compares to is the archived 0.2.10 host, not "the version this file was written for".
  *
  *   node scripts/history-check.mjs --fixtures <dir>
  *   DSH_MODEL_USAGE_FIXTURE_ROOT=<dir> npm run check:history
@@ -82,6 +84,14 @@ const PREDECESSORS = [
   { version: '0.2.9', file: 'artifacts/v0.2.9/local-dsh-model-usage-0.2.9.tgz', sums: 'artifacts/v0.2.9/SHA256SUMS.txt', sha256: '12c8b002c084a4afde3a6b3942c07414bbaed07862ed8b0ee63dfee228f18f89' },
   { version: '0.2.10', file: 'artifacts/v0.2.10/local-dsh-model-usage-0.2.10.tgz', sums: 'artifacts/v0.2.10/SHA256SUMS.txt', sha256: '6d9f9fec039b04957b6091a9e6330a306017328c396173babde80cf32ba07531' },
 ]
+
+// A version that already has a released archive is never reissued: this run's own version
+// must not appear in its own history. Deleting or editing an entry above is a change to
+// published history and fails here, not silently.
+if (PREDECESSORS.some(entry => entry.version === CURRENT_VERSION)) {
+  console.error(`[history] FAIL: ${CURRENT_VERSION} is listed as a predecessor release. That artifact already exists — publish a NEW version, never a rebuilt one.`)
+  process.exit(1)
+}
 
 const SUMS_LINE = /^([0-9a-fA-F]{64})[ \t]+\*?(.+?)[ \t]*$/
 const ROUTE_LITERAL = /['"`](\/api\/dsh-model-usage[A-Za-z0-9/_-]*)['"`]/g
@@ -199,10 +209,14 @@ if (predecessorArchive === undefined) {
     const afterRoutes = routesOf(currentHost)
     const appeared = afterRoutes.filter(route => !beforeRoutes.includes(route))
     const vanished = beforeRoutes.filter(route => !afterRoutes.includes(route))
+    // The route delta is the one 0.2.11 introduced. It is a CEILING, not a claim that this
+    // release is 0.2.11: a later release must not add a second route, must not delete one,
+    // and must keep the retirement answering. If a future release legitimately moves the
+    // surface, that is a capability change and this check has to be revised on purpose.
     need(appeared.length === 1 && appeared[0] === '/api/dsh-model-usage/local-update/metadata',
-      `history: the only route 0.2.11 may add is local-update/metadata; the actual addition is: ${appeared.join(', ') || '(none)'}`)
+      `history: the host may add exactly one route over the archived 0.2.10 host — the non-scanning local-update/metadata introduced in 0.2.11; ${CURRENT_VERSION} adds: ${appeared.join(', ') || '(none)'}`)
     need(vanished.length === 0,
-      `history: 0.2.11 must retire local-update/latest with a 410, not delete the route: ${vanished.join(', ')}`)
+      `history: ${CURRENT_VERSION} must keep the 0.2.11 retirement shape — local-update/latest answers 410, it is not deleted: ${vanished.join(', ')}`)
     need(/retired|LOCAL_UPDATE_ERROR_RETIRED/.test(currentHost) && /\b410\b/.test(currentHost),
       'history: the retired latest route must still answer 410')
     notes.push(`host delta vs the archived 0.2.10 host: imports ${importsOf(currentHost).length} (no addition), outbound sites ${afterCalls} <= ${beforeCalls}, routes +[${appeared.join(', ') || 'none'}]`)

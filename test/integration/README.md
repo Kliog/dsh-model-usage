@@ -13,7 +13,7 @@ Release-history comparisons are a second exception: they read the external fixtu
 
 **Some assertions are post-pack and skip until an artifact exists.** `b4`'s tarball trio —
 exact `files` whitelist, `SHA256SUMS.txt` consistency, no stray archives in
-`artifacts/v0.2.11/` — is gated on the packed tarball, which `npm run test:all` never produces
+`artifacts/v0.2.12/` — is gated on the packed tarball, which `npm run test:all` never produces
 (`pack:local` is its own entry point). So a pre-pack run of `npm test` is a *build* verification,
 not a pack verification. The order that covers everything is:
 
@@ -97,7 +97,7 @@ route, and it relaxes no trust gate.
 | `b1-host-route.test.mjs` | summary route registration, auth fence, query validation, unchanged no-chart shape, `chart=1` timeline shape/units, page validation | `dist/index.js` |
 | `b2-capture-aggregation.test.mjs` | real `llm/stream` observer at frozen instants; window math vs an independent tz reference; enabledAt gating; unknown counting; ledger compatibility | `dist/index.js` |
 | `b3-client-bundle.test.mjs` | wrapped bundle evaluated like the browser ModuleLoader: one factory under the package-name id, `main` key + `sidebar.panellist` order 20, label, owned CSS + idempotence, materialization purity | `dist/client.js` |
-| `b4-pack-artifacts.test.mjs` | tarball whitelist (incl. `docs/LOCAL-UPDATE.md`, `docs/UPGRADE.md`, both READMEs), no source/test leakage, privacy scan, no stray archives in `artifacts/v0.2.11/`, **packed host DIFFERS from the packed 0.2.10 host exactly in the discovery area** (`dir-required`, `dir-not-allowed`, `dir-invalid`, `dir-unavailable`, `local-update/metadata`, `retired`/410) while the retained trust/statistics tokens survive verbatim, no new `node:` import and no new outbound call site, packed client.js carries the 0.2.11 markers and none of the removed ones, 0.1.0 … 0.2.10 release archives untouched (external fixtures: skipped with a reason when DSH_MODEL_USAGE_FIXTURE_ROOT is unset) | `./artifacts/v0.2.11/local-dsh-model-usage-0.2.11.tgz` |
+| `b4-pack-artifacts.test.mjs` | tarball whitelist (incl. `docs/LOCAL-UPDATE.md`, `docs/UPGRADE.md`, both READMEs), no source/test leakage, privacy scan, no stray archives in `artifacts/v0.2.12/`, **packed host DIFFERS from the packed 0.2.10 host exactly in the discovery area** (`dir-required`, `dir-not-allowed`, `dir-invalid`, `dir-unavailable`, `local-update/metadata`, `retired`/410) while the retained trust/statistics tokens survive verbatim, no new `node:` import and no new outbound call site, packed client.js carries the 0.2.11 markers and none of the removed ones, 0.1.0 … 0.2.10 release archives untouched (external fixtures: skipped with a reason when DSH_MODEL_USAGE_FIXTURE_ROOT is unset) | `./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz` |
 | `b5-timeline-chart.test.mjs` | 24→25 bucket pagination, latest-page default, multi-model values, unknown-only null, table independent of chart page, DST 25-hour day, client factory + real slots + chart render, compact labels, grouped exact tooltip, hit-target DOM | `dist/index.js`, `dist/client.js` |
 | `b6-local-update.test.mjs` | authenticated POST preview contract (exact `{path}`/`{spec,name,version}`, statuses, no side effects, newer-version/identity checks), ledger unchanged, client preview fetch, controller confirming through mocked `installBundle` with exact identity/requestId/expected, failure mapping | `dist/index.js`, `dist/client.js` |
 | `b7-date-history.test.mjs` | optional `date` day/week windows: strict validation, local civil bounds, Monday–Sunday weeks, finished vs clipped windows, dated standard pagination, enabledAt clamp, unknown-only null tokens | `dist/index.js` |
@@ -126,7 +126,7 @@ and SHA256SUMS hash.
   in-process against fakes and mocks.
 - **Predecessors are read-only fixtures.** The 0.1.0 … 0.2.10 archives (and their source
   trees) are hash-checked before and after, never rewritten; each published
-  `SHA256SUMS.txt` stays exactly as archived. Only `artifacts/v0.2.11/` is written, and
+  `SHA256SUMS.txt` stays exactly as archived. Only `artifacts/v0.2.12/` is written, and
   only by `node scripts/build.mjs --pack`.
 - **Scratch stays inside the package**: every temp `DSH_HOME`, unpack dir and `TMPDIR`
   lives under `./.cache/assembly/tmp` (inside this repository).

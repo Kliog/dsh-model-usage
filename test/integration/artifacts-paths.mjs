@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
  *
  * SELF-CONTAINMENT RULE: everything an ordinary test of THIS release needs lives inside
  * this repository. `ARTIFACTS_DIR` is the repo-local pack destination
- * (`./artifacts/v0.2.11/`), `dist/` is repo-local, and no neighbouring source tree or
+ * (`./artifacts/v<version>/`, derived from package.json), `dist/` is repo-local, and no neighbouring source tree or
  * parent directory is ever an input.
  *
  * The earlier releases (0.1.0 … 0.2.10) are EXTERNAL fixtures: their archives come only
@@ -29,8 +29,21 @@ import { fileURLToPath } from 'node:url'
  * delta oracle (b4, and b17's predecessor comparison) is the part that needs fixtures.
  */
 export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
-export const ARTIFACTS_DIR = join(REPO_ROOT, 'artifacts', 'v0.2.11')
-export const PACKAGE_VERSION = '0.2.11'
+
+/**
+ * The version these tests speak about is the version the package declares — not a literal
+ * copy kept in sync by hand. `PACKAGE_VERSION = '0.2.11'` here (and `EXPECTED_VERSION` in
+ * scripts/build.mjs) meant every release had to remember to edit the same number in four
+ * places; forgetting turned a correct tree into a failing build, and fixing only the
+ * manifest turned the suite into a test of the previous release. `ARTIFACTS_DIR` follows the
+ * same value, so the post-pack assertions always look at `./artifacts/v<version>/`.
+ * What a bump must still NOT do is reuse a released number: that gate lives in
+ * scripts/build.mjs (RELEASED_FLOOR) and is re-asserted by scripts/history-check.mjs.
+ */
+const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+export const PACKAGE_NAME = manifest.name
+export const PACKAGE_VERSION = manifest.version
+export const ARTIFACTS_DIR = join(REPO_ROOT, 'artifacts', `v${PACKAGE_VERSION}`)
 /** Version strictly newer than this package; used by the local-update fixtures. */
 export const NEXT_VERSION = '0.3.0'
 

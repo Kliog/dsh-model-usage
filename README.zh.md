@@ -1,9 +1,76 @@
-# 用量统计 0.2.11（简短说明）
+# 用量统计 0.2.12（简短说明）
+
+[English](README.md) · [中文](README.zh.md)
+
+**DSH Web 端的模型用量统计插件。** 侧栏「用量统计」打开独立统计页：**总计 / 月 / 周 / 日**
+四档窗口、多模型 Token 趋势折线图（每页 24 个时间桶、悬停与点击固定、分组精确值、K/M/B/T
+简写）、图表底部的日/周历史行，以及一个**唯一动作是显式「检查」**、只走用户手动添加来源的
+更新弹窗。插件只统计启用之后的调用，**不记录对话内容、不记录凭据**。
+
+## 快速开始 —— 下载哪个文件、怎么校验、怎么装
+
+**发布状态：暂无预编译包（no prebuilt package yet）。** `v0.2.12` 尚未打 tag、也还没有
+GitHub Release，**Releases 里现在没有任何文件可下**；请先用下面的源码构建出同一个 tarball。
+`v0.2.12` 发布后要看的是这三个名字：
+
+| 文件 | 是什么 |
+|---|---|
+| `local-dsh-model-usage-0.2.12.tgz` | **DSH 可安装包**，附在 `v0.2.12` **Release** 上 |
+| `SHA256SUMS.txt` | 同一个 Release 里的校验清单 |
+| Source code（tar.gz / zip） | **不是安装包**，只是 GitHub 对 tag 自动生成的源码归档 |
+
+> **只有 Release 附带的 `.tgz` 是 DSH 可安装包；GitHub 自动生成的 Source code 压缩包不是。**
+> 它们没有 `files` 白名单核对、不附 `SHA256SUMS.txt`、也没有构建好的 `dist/`，DSH 无法把它当
+> bundle 加载。
+
+**1. 从源码构建安装包** —— 需要 Node.js 22.18 及以上（本次构建与验证用的是 node
+`v24.22.3` + npm `11.19.1`），以及能列出/解压 gzip tar 的 `tar`。**不需要** `npm install`，
+没有 lockfile，也不需要批准任何构建脚本：
+
+```sh
+npm run build        # 门禁校验源码，产出 dist/
+npm run test:all     # host 单测 + client 检查 + 集成测试
+npm run pack:local   # -> ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz + SHA256SUMS.txt
+```
+
+**2. 校验** —— 在同时放着这两个文件的目录里执行。清单里是「64 位摘要 + 两个空格 + 纯文件名」，
+所以把这一对文件一起搬走也仍然校验得通：
+
+```sh
+sha256sum -c SHA256SUMS.txt
+# 期望输出：local-dsh-model-usage-0.2.12.tgz: OK
+```
+
+**3. 安装** —— 只走官方路径：GUI 的 **Plugins → Add plugin**（选 tarball / 本地路径），或命令行：
+
+```sh
+dsh plugin --profile <名称> add ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz
+```
+
+升级的官方口径是**先 remove 旧版、再 add 新 tarball**；对已选中的 bundle 重复安装会以
+`already-installed` 失败且不改任何东西。回滚就是同一条官方路径换回上一个 tarball。
+**不要从 `main` 分支或 `github:` 源码安装**：那样装到什么取决于当天的提交。本仓库里没有任何
+东西会安装、启用、停用、重启或替换正在运行的服务。
+
+- **适用 DSH：** `>=0.2.2-0 <0.3.0`（`engines.dsh`，安装与启动都会校验）。本机对照的是
+  DSH `0.2.2-rc.3`，且只做了静态与离线检查。
+- **验证了什么 / 没验证什么：** 构建门禁与离线测试套件在干净 clone 上可复现；**真实浏览器渲染、
+  真装进真实 profile、更新弹窗在 DSH 里的实际行为都未验证** —— 见「验证了什么，没验证什么」与
+  「兼容性」。
+- **源码仓库：** `https://github.com/Kliog/dsh-model-usage`（公开，`main` =
+  `3f3e6d4612ac6964c8e96fcfd74feb91e266719d`）。尚未打 tag，也没有任何 Release。
+- **许可：** MIT，见 [LICENSE](LICENSE)。第三方与运行时归属事项（含两项仍待确认）见
+  [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md)。
+
+## 这一版是什么
+
+**0.2.12 是打包发布，装的代码就是 0.2.11 的契约。** host 与 client 相对 0.2.11 一字未改：
+下文每一条路由、拒绝码、信任闸门与弹窗都是 0.2.12 的实际行为。发这一版只为让这份公开源码有
+一个自己的可安装产物、双语下载入口和 CI。**`0.2.11` 这个号被刻意跳过** —— 它是在维护者的
+私有树里构建的、从未公开发布，而且与这份公开源码内容不同，因此绝不重建、不再发布、也不替换。
+见 [docs/HISTORY.md](docs/HISTORY.md) 与 [docs/UPGRADE.md](docs/UPGRADE.md)。
 
 
-- **运行前提：** 一个 DeepSeek Harness（Web GUI）安装；从源码构建需要 Node.js 22.18 及以上 —— 见「构建 / 测试」。
-- **源码仓库（计划中）：** `https://github.com/Kliog/dsh-model-usage` —— 尚未创建；本目录不假设它存在，构建也不依赖任何链接。
-- **许可：** MIT，见 [LICENSE](LICENSE)。第三方与运行时归属事项见 [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md)（其中两项仍待确认，已在该文件里列出）。
 
 DSH Web 原生「用量统计」插件 0.2.11：保留侧栏入口「用量统计」、主列统计页的**总计 / 月 / 周 / 日**四档、多模型 Token 趋势折线图（每页 24 个时间桶、默认最新页）、K/M/B/T 简写、0.2.1 的图表交互（悬停/聚焦高亮、三位逗号分组精确值、点击固定、Esc 取消、透明热区）、0.2.2 的「更新（本地）」、0.2.4 的图表底部日/周历史行，以及 0.2.5 的居中铺满与纵向滚动。**0.2.10 把更新弹窗的来源区客户端化**：单个折叠地址输入框升级为独立的「更新来源与自定义路径」来源管理弹窗（source-manager modal，多条持久地址行、每行右端各自一个「删除」），较新归档的确认与较早归档的回滚各自成为独立子弹窗，主列表保持挂载并保住滚动位置。**0.2.11 在这个基础上把「检查」变成唯一动作、把所有来源变成显式**：主弹窗页脚只有两个按钮（来源按钮 + 最右的单个「检查」），0.2.10 的「检查最新本地版本」与「重新读取版本列表」连同 DOM 标记与词条一并删除；弹窗打开时列表为空、无来源时「检查」禁用，检查只走用户手动添加的行——**连本已存在的本机归档目录也必须自己添加进去**，`metadata` 返回的允许根目录只作为「添加此目录」建议按钮出现。Host 随之内收三条发现接口（见下一节），统计接口与远程边界一字未动；预览的 body 与身份校验不变，但它愿意打开的路径在这份公开源码里被收窄（见「预览路径边界」），远程源仍然默认关闭。**0.2.8 只改图表时间粒度**：「总计」窗口新增可选的月/周/日粒度开关（默认仍是自然月，周＝周一起始的周一至周日 7 个自然日），「月」窗口自己的折线从逐日改为月内四段 **1–7、8–14、15–21、22 至月末**（新单位 `timeline.unit: 'month-segment'`），第四段按当月长度收尾于月末、止于次月 1 日本地零点，因此**不会把同一天算进相邻两段、末尾也不会重叠**；每页仍固定 24 个时间桶，图表下方表格始终按**完整周期**汇总，与粒度、图表页码无关。**0.2.7 只做一件事**（0.2.9 全量保留）：把「更新（本地）」升级成本地更新源弹窗——再加一条需登录的只读接口 `GET /api/dsh-model-usage/local-update/versions`，列出本机目录里**全部**已通过校验的归档，弹窗逐行给出「可更新 / 当前 / 较旧」状态标签，把自定义路径控件折叠起来，默认来源就是本机目录；原有预览校验与显式确认一步不少，**打开版本列表本身从不安装任何东西**。
 
@@ -180,11 +247,11 @@ pluginManager.installBundle(spec, {
 
 ```
 dist/                  `npm run build` 产出（host 副本 + 包装后的 client bundle）
-artifacts/v0.2.11/     `npm run pack:local` 产出（tarball + SHA256SUMS.txt）
+artifacts/v0.2.12/     `npm run pack:local` 产出（tarball + SHA256SUMS.txt）
 .cache/assembly/       npm 缓存、临时目录与隔离探测
 ```
 
-构建、测试、打包都不读取仓库之外的任何东西：没有相邻的旧 checkout，没有上级目录，没有绝对机器路径。在这里打的包只是 `files` 白名单的预演；要发布可安装的产物必须用新的版本号，已发布的 0.2.11 工件绝不静默替换。
+构建、测试、打包都不读取仓库之外的任何东西：没有相邻的旧 checkout，没有上级目录，没有绝对机器路径。在这里打的包只是 `files` 白名单的预演。**目前还没有任何已发布的 Release 产物**：0.2.11 只在维护者的私有树里构建过、从未公开发布；一旦某个版本真正发布，它的产物就绝不被静默替换或原地重建 —— 内容变了就发新版本、打新 tag。
 
 更早的版本（0.1.0 与 0.2.0 … 0.2.10）是只读的外部对照夹具，已发布的 SHA-256 记录在 `scripts/history-check.mjs` 里。它们只被一个显式调用的入口读取，且必须显式给出夹具根目录：`DSH_MODEL_USAGE_FIXTURE_ROOT=<dir> npm run check:history`；普通构建与测试完全不依赖它们，详见 [docs/HISTORY.md](docs/HISTORY.md)。需要与旧版归档对照的集成测试在缺少夹具根时报告**带原因的 SKIP**，因此「没跑过的检查」永远不会被当成通过。
 
@@ -213,6 +280,10 @@ versions 扫描与答复形状、`metadata` 路由、两条远程接口连同其
 - **从启用后开始**：只统计插件启用之后发生的模型调用，不读取任何 DSH 历史会话。
 - **只存用量元数据**：时间戳、provider、模型名、Token 计数（含缓存读写与未缓存输入）。不记录对话内容、提示词、会话 ID、凭据。
 - **丢失不计零**：provider 未回传 usage 的调用计入 `unknownRequests`，不会把缺失的 Token 补成 0。
+- **只数 Token，不算钱**：页面只统计 token，从不换算成金额，也不带任何价格来源。
+  `uncachedInputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`outputTokens` 分项单价不同，
+  跟账单对齐要**分项**比；再叠加上一条起点（启用之前根本没记）、浏览器时区与自然月/周/日的
+  切法、缓存计费与免费额度、以及币种与税。页面和账单对不上，不等于计费出错。
 - **本地存储**：数据在 `~/.dsh/model-usage/`（或 `$DSH_HOME/model-usage/`）下，不写入 profile 目录，不外发。
 - **历史导航只换窗口**：不改写、不回填、不删除账本。
 - **本地更新只读主机侧文件**：不上传、不拉取远程归档，也不新增运行时依赖。0.2.6 的发现路由方向相反：由 Host 列出自己归档根下已发布的包，绝不接受浏览器给的路径，读取过程不写任何东西、更不会安装。0.2.9 的远程预览是**默认关闭**的独立通道：即便开启，也只做上文那条有上限、有允许列表的 HTTPS 读取，只在用户显式点「检查」后发生，且在确认之前绝不安装。0.2.10 把这条规则原样保住，并再加一条：保存的地址行只是浏览器 `localStorage` 状态——绝不写进插件目录、profile、账本或 `$DSH_HOME`——其中绝不落盘任何凭据或 query token，添加、打开、删除一行都不发请求。
@@ -257,6 +328,39 @@ Content-Type: application/json
 
 发现路由无查询参数、无请求体，仅 GET（其他方法 405 且 `Allow: GET`），需登录（同一栅栏，401/403 返回空体）；没有更新的已校验归档时回答 `{ "update": null }` 而不是 404，且整个请求不写任何文件。预览仅 POST、需登录（同一 Host/Origin 栅栏），body ≤ 4096 B；预览阶段不安装、不解包、不跑 pnpm。失败为 `{ error, message }`，状态码 400/403/404/405/413/415/422/500（401/403 由栅栏返回空体；403 就是边界拒绝）。详见 [docs/LOCAL-UPDATE.md](docs/LOCAL-UPDATE.md)。
 
+## 兼容性
+
+- **DSH 版本：** `engines.dsh` 声明 `>=0.2.2-0 <0.3.0`（含 `0.2.2-rc.x` 预发布版），安装与
+  启动都会校验这个范围；越界的 bundle 不会被激活。本机对照版本是 DSH `0.2.2-rc.3`。
+- **同一个包名、同一行：** 包 id 一直是 `@local/dsh-model-usage`，patch 行 id 一直是
+  `dsh-model-usage`。`private: true` 保持不变 —— 这个包不发布到 npm，也不进插件市场；已装上
+  旧版的用户不需要迁移包名。0.1.0 … 0.2.12 的任意两个版本**绝不同时启用**（同路由、同账本
+  观察器会被挂载两次）。
+- **升级与回滚：** 官方口径是先 `remove` 再 `add` 新 tarball；回滚是同一条官方路径换回上一个
+  tarball。tarball 装的包没有 GUI 的 Versions / Update 区块，**旧版本永远不会被自动推荐**。
+- **数据边界：** 账本路径不变（`$DSH_HOME` 下插件自有目录），重装不清数据；用量记录、凭据与
+  本机路径都不进包、不进 profile 清单。
+- **本机实测范围：** node `v24.22.3` + npm `11.19.1`，DSH `0.2.2-rc.3`；pnpm 不在 agent 的
+  非登录 shell `PATH` 上（与包构建无关，只与官方安装动作有关）。
+
+## 持续集成
+
+`.github/workflows/ci.yml` 在每次 push 与 pull request 上运行，`v*` tag 上再跑一次：
+干净 checkout → `npm run check:base` → `npm run build` → `npm run test:all` →
+`npm run pack:local` → 打包后的第二次 `npm test`（tarball 白名单、校验 sidecar、无多余归档）
+→ 换目录 `sha256sum -c` → 把 locale 的 `meta.detail` 声明路径逐一对照**包内实际文件** → 溯源记录。
+
+**触发方式是分级的，不是一律放行。** pull request（含来自 fork 的）、分支 push 和手工
+`workflow_dispatch` **只做验证、不上传任何东西**；把产物存成 workflow artifact
+（`dsh-model-usage-<版本>-tag-build`）只发生在**名字等于 manifest 版本的那个 `v*` tag 被 push 时**，
+且是最后一步、前面每一道闸都通过之后。`scripts/ci-gate.mjs` 每次运行都重新推导这个判定：它读取
+上传步骤自己的 `if:` 条件、在触发矩阵上求值，并在条件被放宽、某个 action 不再固定到完整 commit
+SHA、或出现 `contents: read` 之外的权限时让本次运行失败。tag 构建还额外要求 tag、manifest
+版本、产物目录名与 tarball 文件名四处一致，否则直接失败。CI **不持有任何 secret**、不发
+Release、不装进任何 profile、也不跑那两个可选的 DSH 探针；发布历史检查
+（`npm run check:history`）需要私有前置归档夹具，因此在 CI 里**属未验证**，按未验证上报，
+不会把"没跑"写成通过。runner 缺 YAML 解析器时上报 `SKIPPED`，与"解析失败"分开——后者直接判失败。
+
 ## 构建 / 测试
 
 ### 运行需求
@@ -277,7 +381,7 @@ npm run test:host      # host 单测（全部合成夹具，写在临时目录�
 npm run test:client    # 隔离 client harness（DOM stub，不开浏览器）
 npm test               # 针对 dist/ 的集成测试（node --test test/integration/）
 npm run test:all       # host + client + 集成
-npm run pack:local     # 构建 + npm pack 到 ./artifacts/v0.2.11/，附 SHA256SUMS.txt
+npm run pack:local     # 构建 + npm pack 到 ./artifacts/v0.2.12/，附 SHA256SUMS.txt
 ```
 
 下面这些刻意**不**属于构建/测试/打包：
@@ -299,7 +403,7 @@ npm run install-check                                      # 可选：DSH profil
   引导一次性 profile，绝不触碰真实 profile，也不启动 server。
 
 所有 npm 缓存、临时 DSH_HOME、TMPDIR、解包输出都在 `./.cache/assembly/` 下；另外只有 `dist/`
-与 `./artifacts/v0.2.11/` 是产物，两者都已 git 忽略。
+与 `./artifacts/v0.2.12/` 是产物，两者都已 git 忽略。
 
 ### 验证了什么，没验证什么
 
@@ -308,7 +412,7 @@ npm run install-check                                      # 可选：DSH profil
 
 **打包白名单是一项「打包之后」的检查**，不属于上面两步：`npm run pack:local` 先跑 `npm pack`，
 再用 `tar` 列出归档内容与 `files` 白名单核对，通过后才写 `SHA256SUMS.txt`；`b4` 里那三条归档断言
-（白名单、校验和 sidecar、artifacts 目录无多余归档）只在 `artifacts/v0.2.11/` 已经存在时才会执行。
+（白名单、校验和 sidecar、artifacts 目录无多余归档）只在 `artifacts/v0.2.12/` 已经存在时才会执行。
 干净克隆上它们会明确报 SKIP，所以 `npm run pack:local` 之后要再跑一次 `npm test`，并把两次结果分开写：
 没跑过的打包检查只能算「未验证」，不能算通过。
 

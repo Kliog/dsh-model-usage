@@ -27,7 +27,33 @@ npm run test:history                    # the same check as a test file
 <dir>/artifacts/v0.2.10/SHA256SUMS.txt
 ```
 
+## The chain stops at 0.2.10 — and 0.2.11 is deliberately not a release
+
+`scripts/history-check.mjs` verifies 0.1.0 and 0.2.0 … 0.2.10. **0.2.11 is not in that chain,
+by decision, not by omission.** A 0.2.11 tarball does exist in the maintainer's private
+workspace, but it was built from a different tree than this one, was never published anywhere,
+and is not a "release" a stranger can compare against. Admitting it to the chain would present
+an unobtainable private artifact as published history and would give a future release a fixture
+nobody else can supply.
+
+What is enforced instead, in both places, so a version number can never be reused:
+
+- `scripts/build.mjs` reads the version from `package.json` (one source, no duplicated literal)
+  and refuses any build whose version is not a plain `X.Y.Z` **strictly above**
+  `RELEASED_FLOOR = 0.2.11`. 0.2.11 therefore stays skipped forever as a release number.
+- `scripts/history-check.mjs` fails if the version being checked is listed in its own
+  predecessor chain, and never edits, moves or deletes an archived artifact — it only hashes
+  and reads.
+- An earlier version's `artifacts/v<old>/` directory and its `SHA256SUMS.txt` are read-only to
+  every script here; a pack writes only `artifacts/v<current>/`. `--pack --immutable` refuses
+  even to replace the *current* version's own prior artifact, which is the mode a tagged
+  release build must run in.
+
+So **0.2.12 is the first release this repository publishes**, built from a tagged commit, and
+`0.2.11` is neither a release nor a fixture.
+
 ## What the history check proves
+
 
 1. **Integrity.** Each predecessor archive is a regular file whose SHA-256 equals the
    digest published in that version's own `SHA256SUMS.txt` — and the manifest itself is

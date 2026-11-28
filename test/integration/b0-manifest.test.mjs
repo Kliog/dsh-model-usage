@@ -94,8 +94,11 @@ test('bundle patch inserts exactly the compatible row without config', () => {
   if (!patchText.includes("name: '@local/dsh-model-usage'")) throw new Error('row name missing')
   if (/config:/i.test(patchText)) throw new Error('this version declares no Config; row must not carry config')
   const prose = patchText.replace(/[#\s]+/g, ' ')
-  if (!/never enable 0\.1\.0, 0\.2\.0, 0\.2\.1, 0\.2\.2, 0\.2\.3, 0\.2\.4, 0\.2\.5, 0\.2\.6, 0\.2\.7, 0\.2\.8,\s*0\.2\.9, 0\.2\.10 and 0\.2\.11/i.test(prose)) {
-    throw new Error('patch comment must warn that 0.1.0 … 0.2.10 and 0.2.11 are never enabled together')
+  if (!/never enable 0\.1\.0, 0\.2\.0, 0\.2\.1, 0\.2\.2, 0\.2\.3, 0\.2\.4, 0\.2\.5, 0\.2\.6, 0\.2\.7, 0\.2\.8,\s*0\.2\.9, 0\.2\.10, 0\.2\.11 and 0\.2\.12/i.test(prose)) {
+    throw new Error('patch comment must warn that 0.1.0 … 0.2.10, 0.2.11 and 0.2.12 are never enabled together')
+  }
+  if (!prose.includes(PACKAGE_VERSION)) {
+    throw new Error(`patch comment must name the version being released (${PACKAGE_VERSION}), not only the version the comment was first written for`)
   }
   if (!/0\.2\.11 is an in-place upgrade of the SAME package/i.test(prose)) {
     throw new Error('patch comment must state that 0.2.11 replaces 0.2.10 in the same package/row')
@@ -565,7 +568,9 @@ test('READMEs and docs explain history, the same-package upgrade, and local upda
   if (!/never enable both/i.test(upgrade)) throw new Error('UPGRADE.md must forbid enabling both')
   if (!/ledger path is unchanged|usage\.jsonl/i.test(upgrade)) throw new Error('UPGRADE.md must state the ledger path is unchanged')
   if (!/restart/i.test(upgrade) || !/consent/i.test(upgrade)) throw new Error('UPGRADE.md must require consent for a restart')
-  for (const version of ['0.1.0', '0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.2.10', '0.2.11']) {
+  // Every release this one replaces, plus the release being made now (from package.json,
+  // so UPGRADE.md is checked against the actual current version at every bump).
+  for (const version of ['0.1.0', '0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.2.10', '0.2.11', PACKAGE_VERSION]) {
     if (!upgrade.includes(version)) throw new Error(`UPGRADE.md must name ${version}`)
   }
   if (!/date|日期/i.test(upgrade)) throw new Error('UPGRADE.md must describe the retained 0.2.4 day/week history')

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * @local/dsh-model-usage 0.2.11 — build, base-check & pack script.
+ * @local/dsh-model-usage 0.2.12 — build, base-check & pack script.
  *
  *   node scripts/build.mjs --base-only  # scaffold/metadata/isolation check; no sources needed
  *   node scripts/build.mjs              # validate sources, assemble dist/
  *   node scripts/build.mjs --host-only  # interim: validate host only, emit dist/index.js
- *   node scripts/build.mjs --pack       # build + `npm pack` into ./artifacts/v0.2.11/
+ *   node scripts/build.mjs --pack       # build + `npm pack` into ./artifacts/v<version>/
  *
  * SELF-CONTAINMENT RULE (public source tree): this script reads and writes ONLY
  * inside its own repository. `dist/` and `artifacts/v<version>/` are repo-local,
@@ -19,7 +19,8 @@
  *
  * Responsibilities (none of these touch the running DSH profile):
  *  1. Validate package metadata: exports/files whitelist, bundle patch row, locale,
- *     icon, docs and the 0.2.11 update contract. 0.2.11's headline is: ONE footer
+ *     icon, docs and the update contract frozen at 0.2.11, which 0.2.12 carries
+ *     unchanged. 0.2.11's headline is: ONE footer
  *     Check and NO implicit local source. The update dialog footer carries exactly
  *     two buttons — the source-manager button and, last, the single 检查/Check — and
  *     Check walks ONLY the rows the user added by hand: 0.2.10's implicit default
@@ -35,7 +36,7 @@
  *     gated by verifyHostSurface() (route vocabulary, the five dir codes, the 410, no
  *     new module import, no new outbound call site) plus b9/b10/b15/b16. The retained
  *     0.2.8 total-granularity contract and the 0.2.7 versions/preview trust gates must
- *     not move. While a TODO(0.2.11-contract) marker survives in the shipped or gating
+ *     not move. While a TODO(<version>-contract) marker survives in the shipped or gating
  *     material, --pack is refused.
  *  2. Validate src/host/index.js (plain ESM: `name`, `inject`, `apply`), gate its
  *     discovery surface, and copy it to dist/index.js. The host stays shape-checked
@@ -50,15 +51,15 @@
  *     stub. The client's route literals must be exactly the five routes 0.2.11 uses —
  *     no `local-update/latest`, no `remote-update/status`, no new network surface.
  *  4. Stamp a content hash of the client bundle as a header comment (rebuild = new bytes).
- *  5. --pack: npm pack the `files` whitelist into ./artifacts/v0.2.11/, verify the
+ *  5. --pack: npm pack the `files` whitelist into ./artifacts/v<version>/, verify the
  *     archive listing, then sha256 the tarball into that directory's own SHA256SUMS.txt.
  *     The pack destination is inside this repository, so a pack never writes outside it.
- *     A pack of THIS tree is a rehearsal only: publishing a packaged release needs a
- *     version bump (never re-publish a changed 0.2.11 artifact over the original one).
+ *     A pack of THIS tree writes only its own version's directory: an artifact of any
+ *     earlier release is never overwritten, replaced or reissued under its number.
  *
  * Isolation rules:
  *  - Every mutable path this script touches is inside the repository: `dist/`,
- *    `artifacts/v0.2.11/` (one tarball plus its own SHA256SUMS.txt) and
+ *    `artifacts/v<version>/` (one tarball plus its own SHA256SUMS.txt) and
  *    `.cache/assembly/` (npm cache and temporary output). Nothing outside the
  *    repository is read as an input or written as an output, and no release archive of
  *    an earlier version is needed to build, test or pack this one.
@@ -66,7 +67,7 @@
  *    only its own exact tarball name.
  *  - npm cache and temporary output stay under `./.cache/assembly/`.
  *
- * Packing is refused while any `TODO(0.2.11-contract)` marker remains in the shipped or
+ * Packing is refused while any `TODO(<version>-contract)` marker remains in the shipped or
  * gating material (README*, docs/*, package.json, cordis.patch.yml, locale/*). Use
  * --allow-contract-todo only for interim builds, never a pack.
  */
@@ -81,13 +82,67 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const EXPECTED_VERSION = '0.2.11'
 
+/**
+ * The current release version has exactly ONE source: `package.json`.
+ *
+ * Up to 0.2.11 this file also carried a literal (`EXPECTED_VERSION = '0.2.11'`), so the
+ * "is this the version we are releasing?" gate silently became "is this still 0.2.11?" and
+ * every bump had to remember to edit the same number in build.mjs, install-check.mjs,
+ * offline-check.mjs and test/integration/artifacts-paths.mjs. That duplicate is gone. What
+ * replaces it is NOT weaker — three real gates now run before anything is built:
+ *  1. the version is a plain three-part release semver (no `-local`, no `-rc.1` sneak-in);
+ *  2. it is STRICTLY ABOVE `RELEASED_FLOOR`, the highest version whose artifact was ever
+ *     built or published here — so a bump can never reuse, rename or overwrite a released
+ *     number, and `artifacts/v<floor>/` stays untouched by construction;
+ *  3. when a release tag is declared (`--tag vX.Y.Z`, or the Actions tag context), it must
+ *     equal `v<package.json version>` character for character.
+ * Per-version history (0.1.0 … 0.2.10 archives and their published checksums) is still
+ * verified by the explicit entry point `scripts/history-check.mjs`, never by this build.
+ */
+const RELEASED_FLOOR = '0.2.11'
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
-if (pkg.version !== EXPECTED_VERSION) {
-  console.error(`[build] package.json version must be ${EXPECTED_VERSION} (got ${pkg.version})`)
+const EXPECTED_VERSION = pkg.version
+const RELEASE_SEMVER = /^\d+\.\d+\.\d+$/
+
+/** Numeric compare; returns <0, 0 or >0. Only ever used on RELEASE_SEMVER-shaped input. */
+function compareSemver(a, b) {
+  const pa = a.split('.').map(Number)
+  const pb = b.split('.').map(Number)
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1
+  }
+  return 0
+}
+
+/** `--tag vX.Y.Z`, else the Actions tag context, else null. */
+function declaredTag(argv) {
+  const at = argv.indexOf('--tag')
+  if (at !== -1) return argv[at + 1] ?? ''
+  if (process.env.GITHUB_REF_TYPE === 'tag') return process.env.GITHUB_REF_NAME ?? ''
+  if (/^refs\/tags\//.test(process.env.GITHUB_REF ?? '')) return process.env.GITHUB_REF.replace(/^refs\/tags\//, '')
+  return null
+}
+
+const DECLARED_TAG = declaredTag(process.argv.slice(2))
+const versionErrors = []
+if (!RELEASE_SEMVER.test(EXPECTED_VERSION)) {
+  versionErrors.push(`package.json version "${EXPECTED_VERSION}" is not a plain release semver X.Y.Z`)
+}
+if (EXPECTED_VERSION !== pkg.version) {
+  versionErrors.push('internal: version source is not package.json')
+}
+if (RELEASE_SEMVER.test(EXPECTED_VERSION) && compareSemver(EXPECTED_VERSION, RELEASED_FLOOR) <= 0) {
+  versionErrors.push(`package.json version ${EXPECTED_VERSION} must be STRICTLY NEWER than the already released ${RELEASED_FLOOR} — an ever-built artifact is never reissued under the same number`)
+}
+if (DECLARED_TAG !== null && DECLARED_TAG !== `v${EXPECTED_VERSION}`) {
+  versionErrors.push(`declared release tag "${DECLARED_TAG}" does not match v${EXPECTED_VERSION} from package.json — tag, manifest, artifact directory and tarball name must all agree`)
+}
+if (versionErrors.length > 0) {
+  for (const message of versionErrors) console.error(`[build] FAIL: ${message}`)
   process.exit(1)
 }
+console.log(`[build] version ${EXPECTED_VERSION} (> floor ${RELEASED_FLOOR})${DECLARED_TAG ? `, tag ${DECLARED_TAG} agrees` : ''}`)
 
 const SRC_HOST = join(ROOT, 'src/host/index.js')
 const SRC_CLIENT = join(ROOT, 'src/client/index.ts')
@@ -99,7 +154,13 @@ const CACHE = join(ROOT, '.cache', 'assembly')
 const NPM_CACHE = join(CACHE, 'npm-cache')
 const TMP = join(CACHE, 'tmp')
 const TARBALL_NAME = `local-dsh-model-usage-${EXPECTED_VERSION}.tgz`
-const CONTRACT_TODO = /TODO\(0\.2\.11-contract\)/
+// Local rehearsal artifact for this version, if one was packed here. Informational only:
+// it is NOT a published release asset and must never be described as one in the README.
+const LOCAL_REHEARSAL = existsSync(join(ROOT, 'artifacts', `v${EXPECTED_VERSION}`, TARBALL_NAME))
+// Any release's unresolved-contract marker blocks a pack, not just this one's: the marker
+// carries the version it was written for, so matching only the current version would let a
+// stale `TODO(0.2.9-contract)` ship. Broadened deliberately; never narrow it again.
+const CONTRACT_TODO = /TODO\(\d+\.\d+\.\d+-contract\)/
 const CONTRACT_DOCS = ['README.md', 'README.zh.md', 'docs/DETAIL.md', 'docs/UPGRADE.md',
   'docs/LOCAL-UPDATE.md', 'package.json', 'cordis.patch.yml', 'locale/en.json', 'locale/zh.json']
 // Release history is deliberately NOT an input of the default build: the predecessor
@@ -145,6 +206,8 @@ const BASE_ONLY = has('--base-only')
 const HOST_ONLY = has('--host-only')
 const PACK = has('--pack')
 const ALLOW_CONTRACT_TODO = has('--allow-contract-todo')
+// Release builds pass --immutable: an artifact that already exists is never replaced in place.
+const IMMUTABLE = has('--immutable') || process.env.DSH_MODEL_USAGE_IMMUTABLE === '1'
 
 console.log(`[build] root: ${ROOT}`)
 console.log(`[build] artifacts: ${ARTIFACTS}`)
@@ -193,9 +256,9 @@ function verifyHostSurface() {
   need(extra.length === 0,
     `host surface gate: src/host/index.js serves unknown route(s) — a new endpoint is a new capability: ${extra.join(', ')}`)
   need(missing.length === 0,
-    `host surface gate: src/host/index.js must keep the seven 0.2.11 routes: missing ${missing.join(', ')}`)
+    `host surface gate: src/host/index.js must keep the seven routes frozen at 0.2.11 (retained by ${EXPECTED_VERSION}): missing ${missing.join(', ')}`)
   for (const code of ['dir-required', 'dir-invalid', 'dir-not-allowed', 'dir-unavailable', 'versions-failed']) {
-    need(hostText.includes(code), `host surface gate: the versions scan must answer the 0.2.11 code '${code}'`)
+    need(hostText.includes(code), `host surface gate: the versions scan must answer the '${code}' refusal frozen at 0.2.11`)
   }
   need(/\b410\b/.test(hostText), 'host surface gate: GET local-update/latest must be retired with a 410 answer')
   need(/['"]dir['"]|searchParams\.get\(['"]dir['"]\)/.test(hostText),
@@ -218,10 +281,10 @@ function verifyHostSurface() {
   // Frozen in-repo ceilings: the no-new-capability rule needs no older tree.
   const added = nowImports.filter(spec => !ALLOWED_HOST_BUILTINS.includes(spec))
   need(added.length === 0,
-    `host surface gate: src/host/index.js imports a module outside the frozen 0.2.11 builtins - a new capability: ${added.join(', ')}`)
+    `host surface gate: src/host/index.js imports a module outside the frozen builtin allow-list (measured at 0.2.11) - a new capability: ${added.join(', ')}`)
   const calls = (hostText.match(HOST_OUTBOUND_CALL_PATTERN) ?? []).length
   need(calls <= HOST_OUTBOUND_CALL_CEILING,
-    `host surface gate: outbound request call sites are ${calls}, over the frozen 0.2.11 ceiling ${HOST_OUTBOUND_CALL_CEILING} - 0.2.11 adds no network path`)
+    `host surface gate: outbound request call sites are ${calls}, over the frozen ceiling ${HOST_OUTBOUND_CALL_CEILING} (measured at 0.2.11) - ${EXPECTED_VERSION} adds no network path`)
 }
 
 /** Every mutable path must stay inside this repository (cross-platform path API). */
@@ -308,7 +371,13 @@ function verifyPublicTree() {
 // 1. Package metadata + patch + display resources + docs
 // ---------------------------------------------------------------------------
 need(pkg.name === '@local/dsh-model-usage', 'package.json: name must be @local/dsh-model-usage')
-need(pkg.version === EXPECTED_VERSION, `package.json: version must be ${EXPECTED_VERSION} (got ${pkg.version})`)
+// Version consistency is structural, not a copy-pasted literal: one manifest value must
+// drive the artifact directory AND the tarball name, and it may never step on a version
+// that was already built or published.
+need(ARTIFACTS === join(ROOT, 'artifacts', `v${pkg.version}`) && TARBALL_NAME === `local-dsh-model-usage-${pkg.version}.tgz`,
+  `package.json: version ${pkg.version} must drive both ./artifacts/v<version>/ and the tarball name (got ${ARTIFACTS}, ${TARBALL_NAME})`)
+need(compareSemver(pkg.version, RELEASED_FLOOR) > 0,
+  `package.json: version must stay strictly above the already released ${RELEASED_FLOOR}; ${pkg.version} is not`)
 need(pkg.private === true, 'package.json: private must stay true (trial package)')
 need(pkg.engines?.dsh === '>=0.2.2-0 <0.3.0',
   'package.json: engines.dsh must declare ">=0.2.2-0 <0.3.0" (covers the 0.2.2-rc prereleases; validated at install and startup)')
@@ -333,7 +402,11 @@ need(patchText.includes('id: dsh-model-usage'), 'cordis.patch.yml: insert row id
 need(patchText.includes("name: '@local/dsh-model-usage'"), 'cordis.patch.yml: insert row name missing')
 need(!/config:/i.test(patchText), 'cordis.patch.yml: this version declares no Config; the row must not carry config')
 const patchProse = patchText.replace(/[#\s]+/g, ' ')
-need(/never enable 0\.1\.0, 0\.2\.0, 0\.2\.1, 0\.2\.2, 0\.2\.3, 0\.2\.4, 0\.2\.5, 0\.2\.6, 0\.2\.7, 0\.2\.8,\s*0\.2\.9, 0\.2\.10 and 0\.2\.11/i.test(patchProse),
+// The bundle patch must speak about the release it ships, not about the release the
+// comment was first written for. Derived from package.json, so it cannot go stale.
+need(patchProse.includes(EXPECTED_VERSION),
+  `cordis.patch.yml: comment must name the version being released (${EXPECTED_VERSION})`)
+need(/never enable 0\.1\.0, 0\.2\.0, 0\.2\.1, 0\.2\.2, 0\.2\.3, 0\.2\.4, 0\.2\.5, 0\.2\.6, 0\.2\.7, 0\.2\.8,\s*0\.2\.9, 0\.2\.10, 0\.2\.11 and 0\.2\.12/i.test(patchProse),
   'cordis.patch.yml: comment must warn that 0.1.0 … 0.2.10 and 0.2.11 are never enabled together')
 need(/0\.2\.11 is an in-place upgrade of the SAME package/i.test(patchProse),
   'cordis.patch.yml: comment must state that 0.2.11 is an in-place upgrade of the same package/row')
@@ -883,6 +956,30 @@ for (const name of ['README.md', 'README.zh.md']) {
   need(/omit(?:ting)?[\s\S]{0,60}granularity|不传 granularity|默认/i.test(text),
     `${name} should state that omitting granularity keeps the 0.2.7 default`)
   need(/not installed|没有安装|scaffold|脚手架|trial|试装/i.test(text), `${name} should mark this stage as not installed`)
+  // --- release-page gates: the first screen must answer what / which file / how to verify+install ---
+  const firstLine = text.split('\n', 1)[0]
+  need(firstLine.includes(EXPECTED_VERSION),
+    `${name}: the title must carry the version being released (${EXPECTED_VERSION}), so the page and the tag agree`)
+  need(name === 'README.md' ? /\[中文\]\(README\.zh\.md\)/.test(text) : /\[English\]\(README\.md\)/.test(text),
+    `${name} must link the sibling language README from the first screen`)
+  need(name === 'README.md'
+    ? /Only the `\.tgz` attached to a Release is an installable package/.test(text)
+    : /只有 Release 附带的 `\.tgz` 是 DSH 可安装包/.test(text),
+    `${name} must carry the fixed sentence separating a Release .tgz from GitHub's auto-generated Source code archive`)
+  need(/sha256sum -c SHA256SUMS\.txt/.test(text),
+    `${name} must give the copy-paste checksum command with its expected output`)
+  need(/Add plugin|dsh plugin --profile/.test(text),
+    `${name} must name an official install entry (GUI Plugins > Add plugin, or dsh plugin --profile <name> add)`)
+  need(new RegExp(`local-dsh-model-usage-${EXPECTED_VERSION.replace(/\./g, '\\.')}\\.tgz`).test(text),
+    `${name} must name the exact Release asset file name for this version`)
+  // Download-status honesty: the page either says no prebuilt package is published yet,
+  // or points at a real Release-download URL — never both, never neither. A locally packed
+  // ./artifacts/v<version>/ rehearsal must not flip this line: it is not a published asset.
+  const saysUnavailable = /no prebuilt package yet|暂无预编译包/i.test(text)
+  const escaped = EXPECTED_VERSION.replace(/\./g, '\\.')
+  const advertisesDownload = new RegExp('releases/download/[^\\s"\\\')]*local-dsh-model-usage-' + escaped + '\\.tgz').test(text)
+  need(saysUnavailable !== advertisesDownload,
+    `${name}: the download status is contradictory or missing — say either "no prebuilt package yet" or link a releases/download/... asset, not both and not neither (never advertise a download that 404s)`)
 }
 
 const iconBytes = need(existsSync(join(ROOT, 'icon.svg')), 'icon.svg missing') ? readFileSync(join(ROOT, 'icon.svg')) : null
@@ -904,7 +1001,7 @@ if (BASE_ONLY) {
     console.log(`[base] contract TODO present (expected before the final contract review): ${todoDocs.join(', ')}`)
   }
 } else if (todoDocs.length > 0 && !ALLOW_CONTRACT_TODO) {
-  fail(`0.2.11 update-contract TODO still present in: ${todoDocs.join(', ')} — resolve the contract in the shipped docs, or use --allow-contract-todo for an interim build (never a pack)`)
+  fail(`${EXPECTED_VERSION} update-contract TODO still present in: ${todoDocs.join(', ')} — resolve the contract in the shipped docs, or use --allow-contract-todo for an interim build (never a pack)`)
 }
 
 if (BASE_ONLY) {
@@ -1144,7 +1241,7 @@ console.log(`[build] OK — dist/: ${readdirSync(DIST).sort().join(', ')}`)
 console.log(`[build] client build id: ${(clientBundle?.match(/client sha256:([0-9a-f]+)/) ?? [])[1] ?? 'n/a'}`)
 
 // ---------------------------------------------------------------------------
-// 5. --pack: npm pack → artifacts/v0.2.11/ + SHA256SUMS.txt (POST-pack listing check)
+// 5. --pack: npm pack → artifacts/v<version>/ + SHA256SUMS.txt (POST-pack listing check)
 // ---------------------------------------------------------------------------
 if (PACK) {
   if (HOST_ONLY) {
@@ -1158,10 +1255,21 @@ if (PACK) {
   mkdirSync(ARTIFACTS, { recursive: true })
   mkdirSync(NPM_CACHE, { recursive: true })
   mkdirSync(TMP, { recursive: true })
-  // Scoped cleanup: ONLY the exact 0.2.10 tarball. The 0.1.0, 0.2.0, 0.2.1, 0.2.2,
-  // 0.2.3, 0.2.4, 0.2.5, 0.2.6, 0.2.7, 0.2.8 and 0.2.9 artifacts and every other archive in the
-  // Scope of the cleanup: only this version's own tarball inside ./artifacts/v0.2.11/.
-  // Nothing outside the repository is written, and no earlier release archive is read.
+  // Scoped cleanup: only THIS version's own tarball inside ./artifacts/v<version>/.
+  // An earlier release's archive (0.1.0, 0.2.0 … 0.2.10 and, from this release on, 0.2.11)
+  // is never read, never listed and never removed: it lives outside this directory and this
+  // script deletes no directory it did not just create. `--immutable` goes one step further
+  // and refuses even to replace this version's own prior artifact — that is the mode a
+  // tagged release build must run in, because an artifact a user already checksummed is
+  // never silently reissued.
+  if (IMMUTABLE) {
+    const clash = [join(ARTIFACTS, TARBALL_NAME), join(ARTIFACTS, 'SHA256SUMS.txt')].filter(existsSync)
+    if (clash.length > 0) {
+      console.error(`[pack] FAIL: --immutable refuses to overwrite an existing artifact: ${clash.join(', ')}`)
+      console.error('[pack] A published version is never rebuilt in place — cut a new version and a new tag instead.')
+      process.exit(1)
+    }
+  }
   rmSync(join(ARTIFACTS, TARBALL_NAME), { force: true })
   const packed = spawnSync('npm', ['pack', '--cache', NPM_CACHE, '--pack-destination', ARTIFACTS], {
     cwd: ROOT,

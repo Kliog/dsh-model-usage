@@ -1,0 +1,443 @@
+name: ci
+
+# Purpose: prove that a CLEAN checkout of this repository — no artifacts/, no predecessor
+# archives, no neighbouring checkout, no DSH installation — still builds, tests, packs and
+# passes the post-pack whitelist checks, and that a version tag is internally consistent.
+#
+# This workflow publishes NOTHING. It has no write scope, no OIDC, no credential of any kind,
+# creates no Release, installs nothing into any profile, and never runs the optional DSH/fixture
+# probes. Attaching a built .tgz to a GitHub Release remains a separate, human-approved action.
+#
+# Triggers are graded, not equal:
+#   * pull_request (including an untrusted fork) and any branch push are VALIDATION ONLY. They run
+#     the same gates and may fail, but they upload nothing: a package built from a pull request must
+#     never be reachable under a name that looks like a release asset.
+#   * Only the push of a version tag, and only after every gate above it has passed, uploads the
+#     package to the Actions artifact store. That condition lives on the upload step itself and is
+#     re-derived by scripts/ci-gate.mjs on every run, so it cannot rot into a comment.
+#   * workflow_dispatch never uploads either, even when dispatched on the release tag: the publishable
+#     record is the tag push.
+#
+# Reminder for readers: GitHub's automatic "Source code" archive of a tag is NOT an installable
+# DSH package. Only the .tgz built here and attached to a Release by hand is.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Why this manual run'
+        required: false
+        default: 'manual verification'
+
+# Least privilege: a build only ever needs to read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # There is no dependency install in this repository (no lockfile, no lifecycle scripts), so
+  # refuse package scripts outright as defence in depth.
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-test-pack:
+    name: build · test · pack · postpack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout (read-only, no credential written into the working tree)
+        # actions/checkout v7.0.1 — pinned to the full commit SHA on purpose: a moving tag
+        # would silently change what runs, and this file is the release's own gate.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Record the toolchain (pass/fail means nothing without it)
+        run: |
+          set -euo pipefail
+          node --version | tee /tmp/node-version
+          npm --version | tee /tmp/npm-version
+          echo "pnpm: $(command -v pnpm || echo 'not on PATH — irrelevant here, CI never installs a package')"
+          tar --version | head -1
+
+      - name: Package identity gate (name, private, licence and engines must not drift)
+        run: |
+          set -euo pipefail
+          node -e '
+            const p = JSON.parse(require("fs").readFileSync("package.json", "utf8"));
+            const fail = (m) => { console.error("identity FAIL: " + m); process.exit(1); };
+            if (p.name !== "@local/dsh-model-usage") fail("package name changed: " + p.name);
+            if (p.private !== true) fail("private must stay true: this package is not on any registry");
+            if (p.license !== "MIT") fail("license must stay MIT, got " + p.license);
+            if (!p.engines || p.engines.dsh !== ">=0.2.2-0 <0.3.0") fail("engines.dsh changed: " + JSON.stringify(p.engines));
+            if (!/^\d+\.\d+\.\d+$/.test(p.version)) fail("version is not a plain X.Y.Z: " + p.version);
+            const banned = ["src", "test", "scripts", "node_modules", "artifacts", ".cache"];
+            const leaked = (p.files || []).filter(f => banned.some(b => f === b || f.startsWith(b + "/")));
+            if (leaked.length) fail("files whitelist ships " + leaked.join(", "));
+            console.log("identity OK — " + p.name + "@" + p.version + ", private:true, MIT, engines " + p.engines.dsh);
+          '
+
+      - name: Version / tag consistency gate
+        id: meta
+        # On a v* tag the tag IS the contract: tag == manifest version == artifact directory ==
+        # tarball name, and the build must come from that tagged commit, never from a moving
+        # branch. On branches and pull requests this step only reports the version.
+        #
+        # `releaseTag` is the output the upload step's condition depends on: it is written true only
+        # on the branch where the tag has already been proven equal to the manifest version, so an
+        # inconsistent v-prefixed tag can never satisfy the upload condition even if step ordering
+        # were later rearranged.
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "releaseTag=false" >> "$GITHUB_OUTPUT"
+          case "${GITHUB_REF:-}" in
+            refs/tags/v*)
+              TAG="${GITHUB_REF#refs/tags/}"
+              if [ "$TAG" != "v$VERSION" ]; then
+                echo "::error::tag $TAG does not match package.json version v$VERSION — publish a new version, never retag an old one"
+                exit 1
+              fi
+              if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+                echo "::error::tag $TAG is not a plain vX.Y.Z release tag"
+                exit 1
+              fi
+              echo "releaseTag=true" >> "$GITHUB_OUTPUT"
+              echo "tag $TAG agrees with package.json $VERSION — this run is a release build"
+              ;;
+            *)
+              echo "not a tag build (${GITHUB_REF:-unset}); validation only, nothing will be uploaded"
+              ;;
+          esac
+
+      - name: Release gate — workflow structure, trigger matrix, this run's decision
+        id: gate
+        # scripts/ci-gate.mjs is the single source of truth for what this pipeline may do. It reads
+        # the upload step's OWN `if:` out of this file and evaluates it over the trigger matrix, so
+        # widening the condition is caught by the same run that would use it — no duplicated
+        # predicate to drift, no comment to trust. Fail-fast: it runs before the build.
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RELEASE_TAG: ${{ steps.meta.outputs.releaseTag }}
+        run: |
+          set -uo pipefail
+          node scripts/ci-gate.mjs --check || exit 1
+          node scripts/ci-gate.mjs --matrix || exit 1
+          DECISION=$(node scripts/ci-gate.mjs --decide --event-name "$EVENT" --ref "$REF" --release-tag "$RELEASE_TAG")
+          CODE=$?
+          echo "$DECISION"
+          if [ "$CODE" -eq 0 ]; then
+            echo "gate=planned" >> "$GITHUB_OUTPUT"
+          else
+            echo "gate=skipped" >> "$GITHUB_OUTPUT"
+          fi
+          echo "decision=$DECISION" >> "$GITHUB_OUTPUT"
+          echo "releaseTag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          # A skipped upload is a normal outcome for validation runs; it must be visible, not silent.
+          echo "::notice::release gate: $DECISION"
+
+      - name: Public-tree hygiene (before any build output exists)
+        # check:base refuses a tree that leaks an absolute account path, a path walking above
+        # the repository, or a private workspace identifier — so a mistake never reaches a log,
+        # an artifact or a published page.
+        run: npm run check:base
+
+      - name: Clean-checkout precondition (nothing reusable is present)
+        run: |
+          set -euo pipefail
+          for d in dist artifacts .cache node_modules; do
+            if [ -e "$d" ]; then echo "::error::$d exists in a fresh checkout — the run is not clean"; exit 1; fi
+          done
+          test -f .gitignore || { echo "::error::.gitignore missing"; exit 1; }
+          echo "clean checkout confirmed: no dist/, artifacts/, .cache/ or node_modules/"
+
+      - name: Build
+        run: npm run build
+
+      - name: Static checks on the emitted dist/ and the bundle manifest
+        id: static
+        run: |
+          set -euo pipefail
+          node --check dist/index.js
+          node --check dist/client.js
+          node -e 'for (const f of ["package.json","locale/en.json","locale/zh.json"]) { JSON.parse(require("fs").readFileSync(f,"utf8")); console.log("JSON OK " + f); }'
+          # A missing parser and a malformed file are different states and must not collapse into one
+          # warning: otherwise a cordis.patch.yml that no longer parses sails through the release gate.
+          if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+            echo "yamlCheck=skipped" >> "$GITHUB_OUTPUT"
+            echo "::warning::SKIPPED (this runner has no YAML parser) — cordis.patch.yml parse is UNVERIFIED here, which is not a pass"
+          elif python3 -c 'import yaml; yaml.safe_load(open("cordis.patch.yml")); print("YAML OK cordis.patch.yml")'; then
+            echo "yamlCheck=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "yamlCheck=failed" >> "$GITHUB_OUTPUT"
+            echo "::error::cordis.patch.yml does not parse — a broken patch row breaks bundle activation"
+            exit 1
+          fi
+
+      - name: Tests — host unit, client harness, integration (pre-pack run)
+        run: |
+          set -euo pipefail
+          npm run test:host
+          npm run test:client
+          npm test
+
+      - name: Pack into ./artifacts/v<version>/ in immutable mode
+        # --immutable refuses to replace an artifact that already exists: a version that is
+        # out there is never rebuilt in place.
+        run: npm run pack:local -- --immutable
+
+      - name: Post-pack — npm pack --dry-run must equal the files whitelist
+        # build.mjs already diffs `tar tzf` against its SHIPPED_FILES set. dry-run adds the
+        # other half: a whitelist entry naming a file that does not exist, and the confirmation
+        # that no source/test/scripts directory leaked.
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > /tmp/pack-dryrun.json
+          node -e '
+            const fs = require("fs");
+            const [pkg] = JSON.parse(fs.readFileSync("/tmp/pack-dryrun.json", "utf8"));
+            const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const want = [];
+            const absent = [];
+            // package.json "files" may name a DIRECTORY ("docs"); npm expands it into the individual
+            // paths dry-run reports. Expand the same way before diffing, or a correct package looks
+            // wrong in both directions — this is the check that catches a whitelist entry whose file
+            // does not exist, which `tar tzf` cannot see.
+            const walk = (rel) => {
+              if (!fs.existsSync(rel)) return null;
+              const st = fs.statSync(rel);
+              if (st.isFile()) return [rel];
+              return fs.readdirSync(rel, { withFileTypes: true })
+                .flatMap(e => (walk(rel + "/" + e.name) || []));
+            };
+            for (const entry of manifest.files) {
+              const expanded = walk(entry);
+              if (expanded === null) absent.push(entry); else want.push(...expanded);
+            }
+            const uniq = (a) => [...new Set(a)].sort();
+            const G = uniq(pkg.files.map(f => f.path));
+            const W = uniq(want);
+            const extra = G.filter(x => !W.includes(x));
+            const missing = W.filter(x => !G.includes(x));
+            const banned = /^(src|test|scripts|node_modules|artifacts|\.cache)(\/|$)/;
+            const leaks = G.filter(x => banned.test(x));
+            console.log("dry-run entries (" + G.length + "): " + G.join(", "));
+            if (absent.length) console.error("whitelisted but not on disk: " + absent.join(", "));
+            if (leaks.length) console.error("LEAKED into the package: " + leaks.join(", "));
+            if (extra.length) console.error("unexpected entries: " + extra.join(", "));
+            if (missing.length) console.error("whitelisted but not packed: " + missing.join(", "));
+            if (leaks.length || extra.length || missing.length || absent.length) process.exit(1);
+            console.log("dry-run whitelist equals the expanded package.json files — no leak, no gap");
+          '
+
+      - name: Post-pack — second full integration run, graded on its skips
+        # b4 (tarball whitelist, checksum sidecar, no stray archives) only exists once
+        # ./artifacts/v<version>/ does, so CI runs the integration suite twice and grades the
+        # SECOND run. In a clean checkout the ONLY acceptable skip is the external
+        # release-history fixture; any "not built"/"not packed" skip means the pipeline ordered
+        # itself wrong, and a check that never ran must never be reported as a pass.
+        run: |
+          set -uo pipefail
+          node --test --test-reporter=tap 'test/integration/*.test.mjs' | tee /tmp/test-2.tap > /tmp/test-2.log
+          STATUS=${PIPESTATUS[0]}
+          echo "npm test exit: $STATUS"
+          echo "--- TAP tallies ---"
+          grep -E "^# (tests|suites|pass|fail|skipped|cancelled|todo)" /tmp/test-2.tap || true
+          echo "--- every SKIP reason (node:test marks skips inline: ok N - name # SKIP reason) ---"
+          grep -oE '# SKIP .*' /tmp/test-2.tap | sort | uniq -c || echo "(no skips at all)"
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::post-pack integration run failed — see the log above"
+            exit "$STATUS"
+          fi
+          # Policy: a clean checkout has exactly one legitimate reason to skip — the external
+          # release-history fixtures, plus the packed-0.2.10-host comparison they gate. Anything
+          # reading "not built / not packed / not created" means this pipeline skipped its own
+          # work, and a check that never ran must never be counted as a pass.
+          ALLOWED='external release fixtures|packed 0.2.10 host unavailable'
+          FORBIDDEN='not built yet|not packed yet|not created yet|no dist|artifact missing'
+          UNEXPECTED=$(grep -oE '# SKIP .*' /tmp/test-2.tap | grep -vcE "$ALLOWED" || true)
+          UNEXPECTED=${UNEXPECTED:-0}
+          if [ "$UNEXPECTED" != "0" ]; then
+            echo "::error::$UNEXPECTED skip(s) are not the external-history-fixture skip — unverified is not passed"
+            grep -oE '# SKIP .*' /tmp/test-2.tap | grep -vE "$ALLOWED" || true
+            exit 1
+          fi
+          if grep -oE '# SKIP .*' /tmp/test-2.tap | grep -qE "$FORBIDDEN"; then
+            echo "::error::post-pack run still reports an unbuilt/unpacked precondition — the package whitelist is UNVERIFIED"
+            exit 1
+          fi
+          # The post-pack assertions must actually have run and passed.
+          for NAME in "ships exactly the whitelisted files" "SHA256SUMS.txt matches the packed" "holds no stray plugin archives"; do
+            if ! grep -qE "^ok [0-9]+ - .*${NAME}" /tmp/test-2.tap; then
+              echo "::error::post-pack assertion ${NAME} did not run or did not pass"
+              exit 1
+            fi
+          done
+          echo "post-pack run graded: all three pack assertions passed; only fixture-derived skips remain"
+
+      - name: Verify the package and its checksum from a different directory
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          DIR="artifacts/v${VERSION}"
+          NAME="local-dsh-model-usage-${VERSION}.tgz"
+          test -f "$DIR/$NAME" || { echo "::error::missing $DIR/$NAME"; exit 1; }
+          test -f "$DIR/SHA256SUMS.txt" || { echo "::error::missing $DIR/SHA256SUMS.txt"; exit 1; }
+          wc -l "$DIR/SHA256SUMS.txt"
+          # exactly one line, or `sha256sum -c` would be checking a package list this run did not build
+          LINES=$(wc -l < "$DIR/SHA256SUMS.txt" | tr -d ' ')
+          if [ "$LINES" != "1" ]; then echo "::error::SHA256SUMS.txt must hold exactly one line, got $LINES"; exit 1; fi
+          # one file name only, and it must be the tarball this version ships
+          if [ "$(awk '{print $2}' "$DIR/SHA256SUMS.txt")" != "$NAME" ]; then
+            echo "::error::SHA256SUMS.txt names $(awk '{print $2}' "$DIR/SHA256SUMS.txt"), expected $NAME"; exit 1
+          fi
+          # exactly one line: 64 hex, two spaces, bare file name
+          grep -Eq '^[0-9a-f]{64}  local-dsh-model-usage-[0-9]+\.[0-9]+\.[0-9]+\.tgz$' "$DIR/SHA256SUMS.txt"
+          mkdir -p /tmp/verify
+          cp "$DIR/$NAME" "$DIR/SHA256SUMS.txt" /tmp/verify/
+          (cd /tmp/verify && sha256sum -c SHA256SUMS.txt)
+          (cd /tmp/verify && sha256sum "$NAME")
+          # the tarball paths must be package/-prefixed and free of source directories
+          tar tzf "/tmp/verify/$NAME" | sed -n '1,3p'
+          tar tzf "/tmp/verify/$NAME" | grep -E '^package/(src|test|scripts|node_modules)/' && { echo "::error::source tree inside the package"; exit 1; } || true
+
+      - name: In-app surface — every locale declaration must resolve inside the package
+        # GitHub's page and the DSH Plugins detail page are two different surfaces: the app reads
+        # locale/<lang>.json out of the tarball, never the repository README. This step checks the
+        # declared path against the files actually shipped, for English and Chinese separately, so a
+        # detail document that exists in the tree but was left out of `files` fails here instead of
+        # showing the user a "failed, Retry" page after install. Rendering is still unverified: this
+        # proves the declaration resolves, not that the page looks right.
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          TARBALL="artifacts/v${VERSION}/local-dsh-model-usage-${VERSION}.tgz"
+          node -e '
+            const fs = require("fs");
+            const { execFileSync } = require("child_process");
+            const tarball = process.argv[1];
+            const listing = new Set(execFileSync("tar", ["tzf", tarball], { encoding: "utf8" }).split("\n").filter(Boolean));
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const fail = (m) => { console.error("in-app surface FAIL: " + m); process.exit(1); };
+            const loadable = ["package/package.json", "package/dist/index.js", "package/dist/client.js",
+              "package/cordis.patch.yml", "package/locale/en.json", "package/locale/zh.json", "package/icon.svg"];
+            for (const p of loadable) if (!listing.has(p)) fail("the app cannot boot a bundle missing " + p);
+            const ex = pkg.exports || {};
+            for (const need of [".", "./client", "./locale/*.json", "./icon", "./package.json"])
+              if (!ex[need]) fail("exports is missing " + need + " — the app reads the package through these specifiers");
+            const detailLimit = 1024 * 1024;
+            for (const lang of ["en", "zh"]) {
+              const meta = (JSON.parse(fs.readFileSync("locale/" + lang + ".json", "utf8")).meta) || {};
+              if (!meta.title || !meta.description) fail("locale/" + lang + " must carry meta.title and meta.description");
+              if (!meta.detail) {
+                console.log("locale/" + lang + ": declares no meta.detail — the app falls back to the packaged README.md");
+                continue;
+              }
+              if (!/^[\w./-]+\.(md|markdown)$/.test(meta.detail) || meta.detail.includes("..")
+                || meta.detail.startsWith("/") || meta.detail.includes("\\"))
+                fail("locale/" + lang + ": meta.detail " + JSON.stringify(meta.detail) + " is malformed (relative, / separated, no dot segments)");
+              if (!meta.detail.includes("/")) fail("locale/" + lang + ": meta.detail must live in a subdirectory, a root document is rejected");
+              const inPackage = "package/" + meta.detail;
+              if (!listing.has(inPackage)) fail("locale/" + lang + " declares " + meta.detail + " but the package does not ship it");
+              const bytes = fs.statSync(meta.detail).size;
+              if (bytes > detailLimit) fail(meta.detail + " is " + bytes + " bytes, over the 1 MiB detail cap");
+              console.log("locale/" + lang + ": title + description present; declares " + meta.detail
+                + " — shipped in the package, " + bytes + " bytes (under the cap)");
+            }
+            console.log("in-app surface OK — " + listing.size + " package entries, both locales resolve");
+          ' "$TARBALL"
+
+      - name: Provenance record for whoever publishes the Release
+        # Writes release-manifest.json next to the package: which commit and toolchain produced
+        # it, and what is deliberately NOT verified. This file is documentation, not an install
+        # instruction, and it is never a substitute for a human approval step.
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          UPLOAD_DECISION: ${{ steps.gate.outputs.decision }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")
+          DIR="artifacts/v${VERSION}"
+          NAME="local-dsh-model-usage-${VERSION}.tgz"
+          DIGEST=$(awk '{print $1}' "$DIR/SHA256SUMS.txt")
+          node -e '
+            const fs = require("fs");
+            const [version, name, digest, commit, ref, nodeV, npmV] = process.argv.slice(1);
+            fs.writeFileSync(`artifacts/v${version}/release-manifest.json`, JSON.stringify({
+              package: name, version, sha256: digest,
+              sourceCommit: commit, ref,
+              trigger: process.env.EVENT || "unknown",
+              artifactUpload: process.env.UPLOAD_DECISION || "upload=skipped (no decision recorded)",
+              tools: { node: nodeV, npm: npmV },
+              dshVerifiedAgainst: "0.2.2-rc.3",
+              enginesDsh: ">=0.2.2-0 <0.3.0",
+              verified: ["clean-checkout build", "host unit + client harness + integration tests", "post-pack files whitelist", "SHA256SUMS portability", "in-app locale surface (declared path shipped)"],
+              notVerified: ["install into a real DSH profile", "browser rendering", "DSH profile composition probe", "release history (private predecessor fixtures)", "GitHub Releases update integration (deferred to a later version, not a v0.2.12 gate)"],
+              note: "CI artifact. A GitHub Release asset must be built from an approved tag; the tag build here is that record. This workflow creates no Release and installs nothing."
+            }, null, 2) + "\n", "utf8");
+            console.log("wrote artifacts/v" + version + "/release-manifest.json");
+          ' "$VERSION" "$NAME" "$DIGEST" "$SHA" "$REF" "$(cat /tmp/node-version)" "$(cat /tmp/npm-version)"
+
+      - name: Self-check — this workflow must stay credential-free and publish-free
+        # Built from fragments so the guard cannot match its own text. If someone adds a
+        # credential, a write scope or an install step to .github/, CI fails.
+        run: |
+          set -euo pipefail
+          SEC='sec''rets\.'
+          TOK='GITHUB''_TOKEN'
+          REL='gh[[:space:]]+release'
+          ADD='dsh[[:space:]]+plugin[^[:space:]]*[[:space:]]+(add|install)'
+          WRITE='contents:[[:space:]]*write'
+          OIDC='id-token:[[:space:]]*write'
+          PTR='pull_request_[a-z]+''target'
+          HIST='check:hist''ory'
+          INSC='install-che''ck'
+          DSHPROBE='check:d''sh'
+          HIT=$(grep -RnoE "$SEC|$TOK|$REL|$ADD|$WRITE|$OIDC|$PTR|$HIST|$INSC|$DSHPROBE" .github/ || true)
+          if [ -n "$HIT" ]; then
+            echo "::error::.github/ must not hold credentials, write scopes, release/publish steps or profile installs. Found:"
+            printf '%s\n' "$HIT"
+            exit 1
+          fi
+          echo "scope check OK — contents:read only, no credential, no publish step, no profile install, no fixture/history probe"
+
+      - name: Upload the verified package as a workflow artifact
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.releaseTag == 'true'
+        # Tag-push only, and only after every gate above has passed: a pull request (including an
+        # untrusted fork), a branch push and a manual dispatch run validation and upload nothing.
+        # Pinned SHA re-checked against the upstream tag on 2026-11-28 (cf430e0… == v7.0.2, the newest
+        # v7 patch); the same file's checkout pin is 3d3c42e… == v7.0.1. The gate step rejects any
+        # `uses:` that is not a full 40-hex SHA, so a moving tag cannot be introduced quietly.
+        # GitHub stops the job at the first failed step and this step is last, so no artifact can be
+        # stored for a build that did not pass every check above.
+        #
+        # This is an Actions artifact for review, NOT a GitHub Release: nothing here is attached to a
+        # release, and no Release is created. Uploading one remains a separate human-approved action.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dsh-model-usage-${{ steps.meta.outputs.version }}-tag-build
+          path: |
+            artifacts/v${{ steps.meta.outputs.version }}/local-dsh-model-usage-${{ steps.meta.outputs.version }}.tgz
+            artifacts/v${{ steps.meta.outputs.version }}/SHA256SUMS.txt
+            artifacts/v${{ steps.meta.outputs.version }}/release-manifest.json
+          if-no-files-found: error
+          retention-days: 30
