@@ -1,0 +1,70 @@
+{
+  "name": "@local/dsh-model-usage",
+  "version": "0.2.11",
+  "description": "DSH Web native model-usage statistics: a sidebar panel page with four windows (total / month / week / day), a multi-model token trend chart with 24-bucket pages, compact K/M/B/T values, exact grouped tooltips, and one compact day/week navigation row in the chart footer whose right end carries the optional YYYY-MM-DD date field. 0.2.11 makes the update dialog's Check the ONLY update action and makes every check source EXPLICIT. The dialog footer now carries exactly two buttons — 更新来源与自定义路径 (Update sources & custom path) and, last, ONE 检查 (Check); the source-manager modal has no Check of its own, and 0.2.10's separate 检查最新本地版本 (check latest) and 重新读取版本列表 (reload versions) controls are REMOVED together with their DOM markers, their locale keys and the explanatory paragraph. Nothing is checked implicitly: opening the dialog, refreshing statistics, adding, editing or deleting a source row, a storage event or browsing the page issues no versions, preview or remote request at all — the only request an opened dialog may make is the new NON-SCANNING GET /api/dsh-model-usage/local-update/metadata, which answers {package, currentVersion, discovery: \"explicit\", localUpdateCheck, allowedRoots: [{path, origin: \"config\" | \"env\" | \"workspace\"}]}, lists nothing and reads no directory. With zero saved sources the version list is EMPTY, an add-source prompt is shown (data-dshmu-update-empty=\"no-sources\") and the single Check button is disabled. EVERY source must be added by hand, INCLUDING an existing local archive directory: neither the Host's own roots nor metadata.allowedRoots is ever auto-added — they appear only as an explicit \"add this directory\" suggestion button (data-dshmu-source-action=\"suggest-add\") inside the source-manager modal, and only the click writes the row. Saved rows persist in browser localStorage under the SAME bounded plugin-scoped key dshmu.update.sources.v1 ({version:1, items:[…]}, at most 20 rows; a value carrying user:pass@, a query, a fragment, whitespace or control characters is refused, counted and never persisted; re-validated on read), each row classified as dir (an absolute host directory, <= 4096 chars), archive (an absolute host .tgz path in the strict layout, <= 4096 chars; a .tar.gz spelling is invalid, never saved and never previewed, while a remote https link still accepts .tgz/.tar.gz) or remote (an https archive URL, <= 2048 chars), rendered one per row with its own 删除 (Delete) and edit controls; editing or deleting a row drops exactly that source's previously merged result rows, which is provable because both the source row and every version row carry data-dshmu-source-value. The single footer Check is manual, serial and bounded: it walks ONLY the saved rows in row order — at most 20 candidates, one request in flight, late results dropped when the dialog closes or a newer run starts, no automatic retry and no automatic install — through the 0.2.11 Host routes: GET /api/dsh-model-usage/local-update/versions?dir=<absolute directory> for a dir row, POST /api/dsh-model-usage/local-update/preview {path} for an archive row (that route is bounded like the listing: it opens only an archive inside one of the Host's own allowed artifact roots, at exactly <root>/v<semver>/local-dsh-model-usage-<same semver>.tgz, whose version directory's SHA256SUMS.txt records a matching digest — a root or layout refusal is answered 403 path-not-allowed before the archive is opened, 422 sums-missing / 422 digest-mismatch come from the archive bytes themselves), POST /api/dsh-model-usage/remote-update/preview {url} for a remote row. The Host surface moves with it, and the move is towards explicit input only: `dir` is now REQUIRED on the versions route — a no-argument call answers 400 dir-required with ZERO filesystem access — and the directory is matched against the Host's own allow-list (config.localUpdateArtifactRoot, DSH_MODEL_USAGE_ARTIFACT_ROOT, the derived workspace root) before any stat, so an unpermitted directory answers 403 dir-not-allowed and the route never becomes a way to browse the host; a non-absolute, over-long or control-character-bearing path is dir-invalid, a missing, symlinked or not-a-directory path (or one whose check itself is refused) is 404 dir-unavailable, a directory that exists but cannot be listed is 500 versions-failed, and any other internal failure is 500 versions-failed. A 200 keeps the 0.2.7 keys and adds two: {source: {kind: \"local\", path}, currentVersion, latest, versions: [{path, spec, name, version}], truncated, reason: null | \"disabled\"} — still newest-first, depth-one, read-only, row-capped, network-free and installing nothing. GET /api/dsh-model-usage/local-update/latest is RETIRED (410 for every method) and the 0.2.11 client no longer contains that string at all; the running version comes from the metadata route or from a checked dir answer, never from an implicit scan. Check merges ONLY validated results into the displayed version list — de-duplicated by the Host's authoritative name/version/spec, capped at 200 rows, illegal entries counted and never rendered, each merged row carrying its explicit origin as data-dshmu-origin=dir|archive|remote (0.2.10's implicit \"listing\" origin is gone) plus that row's origin note and the saved source value that produced it, with the merged-row count announced outside the table — while reporting per-row failure codes plus a 成功 N／失败 M／忽略 K summary, so partial failure never hides a success. Installing is still never implicit: a newer row's Install opens a SEPARATE native confirmation dialog (确认本地更新, buttons 确认更新 / 返回) and an older archive opens a SEPARATE rollback-guide dialog (知道了) instead of a live install; the main version list stays mounted underneath and keeps its scroll position, its rows are not rebuilt, the background is inert while a sub-dialog is open, Escape closes only the top sub-dialog and returns focus to that row's install button, and only an explicit 确认更新 hands the official pluginManager install RPC a validated staged or local spec. Remote update preview stays OFF BY DEFAULT: unless the operator sets remoteUpdateEnabled true in this plugin's row config (bounded by remoteUpdateAllowedHosts, remoteUpdateMaxBytes, remoteUpdateTimeoutMs and optional remoteUpdatePins), the host performs no outbound request at all — never on page load, never automatically, never while editing a row; when enabled it fetches at most one bounded https archive (archive links only, https only, allow-listed hosts, size- and redirect-capped, staged under $DSH_HOME/model-usage/remote, SHA256-compared, never extracted), and the read-only GET /api/dsh-model-usage/remote-update/status route stays on the Host while the 0.2.11 client never calls it and never polls. 0.2.11 adds no module capability (no child process, no new import, no new outbound call site), no unauthenticated route and no relaxation of any 0.2.9/0.2.10 trust gate; the local routes still make no network request, the browser never contacts a remote host directly and the client itself never downloads or installs anything. The statistics surface is unchanged: GET /api/dsh-model-usage/summary?period=total&granularity=month|week|day stays honoured for period=total alone, with an unknown or empty token or a grain paired with day/week/month answered 400 by parameter validation before the ledger is read and echoed as a top-level granularity key — so timeline.unit keeps week (a 7-day Monday-Sunday civil week) beside the preserved month, day and hour — and the month window keeps its chart on the four fixed within-month segments under timeline.unit='month-segment': days 1-7, 8-14, 15-21 and 22 to the last day of that month, on half-open civil bounds, the fourth segment length-driven (28-31 days) and ending exactly at the next month's first local midnight, so no day is counted in two neighbouring buckets and there is no overlap at the chart's end day. Paging stays 24 buckets per page at every grain, the table always aggregates the full selected period independent of grain and chart page, and omitting granularity reproduces the 0.2.7 total response including its body key order. The optional date=YYYY-MM-DD day/week windows, the 0.2.5 centred page with vertical scrolling, the 0.2.4 chart-footer navigation row and the usage ledger are all preserved. Counts only calls made after the plugin is enabled; records no conversation or credential data.",
+  "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.2-0 <0.3.0"
+  },
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/index.js",
+    "dist/client.js",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "package.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:host": "node scripts/build.mjs --host-only",
+    "pack:local": "node scripts/build.mjs --pack",
+    "check:base": "node scripts/build.mjs --base-only",
+    "check:history": "node scripts/history-check.mjs",
+    "test:history": "node --test test/history/*.test.mjs",
+    "test": "node --test 'test/integration/*.test.mjs'",
+    "test:host": "node --test 'test/host/*.test.js'",
+    "test:client": "node test/client/check.mjs",
+    "test:all": "npm run test:host && npm run test:client && npm test",
+    "check:dsh": "node scripts/offline-check.mjs",
+    "install-check": "node scripts/install-check.mjs"
+  },
+  "author": "Kliog",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kliog/dsh-model-usage.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Kliog/dsh-model-usage/issues"
+  },
+  "homepage": "https://github.com/Kliog/dsh-model-usage#readme"
+}

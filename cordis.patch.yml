@@ -1,0 +1,162 @@
+# @local/dsh-model-usage 0.2.11 — bundle patch.
+#
+# This package IS the bundle: the patch inserts one Loader row that mounts
+# this package's host plugin (exports ./dist/index.js -> apply(ctx, config)).
+# Installed via plugin_manager install_bundle (or GUI Plugins > Add plugin /
+# `dsh plugin --profile <name> add <tarball>`).
+#
+# 0.2.11 is an in-place upgrade of the SAME package name (`@local/dsh-model-usage`)
+# and the SAME row id (`dsh-model-usage`), replacing 0.2.10 (which replaced 0.2.9,
+# which replaced 0.2.8, 0.2.7, 0.2.6, 0.2.5, 0.2.4, 0.2.3, 0.2.2, 0.2.1, 0.2.0 and 0.1.0).
+# Never enable 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.2.5, 0.2.6, 0.2.7, 0.2.8,
+# 0.2.9, 0.2.10 and 0.2.11 side by side: two rows would mount the same route and the
+# same ledger observer twice.
+#
+# Release gate: the host source AND the client are final for 0.2.11. Unlike 0.2.10 this
+# is NOT a client-only release — 0.2.11 deliberately narrows the Host discovery surface
+# (see 3 below) — so scripts/build.mjs no longer asserts host equality with 0.2.10; it
+# asserts the exact new surface instead (route vocabulary, the five dir refusal codes,
+# the 410 retirement, no new `node:` import, no new outbound call site, the retained
+# remote trust tokens). Packing is allowed only after that host-surface gate, the
+# whitelist gate, the docs contract gate and the predecessor integrity checks all pass.
+#
+# What the release does, per the release rule (ONE footer Check; no implicit default
+# local source; even an existing local archive directory must be added by hand):
+#
+# 1. Exactly ONE Check. The main dialog footer carries exactly two buttons and no more:
+#    更新来源与自定义路径 (`Update sources & custom path`) and, last, 检查 (`Check`).
+#    There is no other Check anywhere: the source-manager modal has no Check of its own. 0.2.10's separate 检查最新本地版本 (check latest) and 重新读取版本列表 (reload
+#    versions) controls are REMOVED outright: their buttons, their DOM markers
+#    (`data-dshmu-latest-action`, `data-dshmu-versions-action`, `.dshmu-update-latest*`,
+#    `.dshmu-update-versions-reload`), their locale keys and the explanatory paragraph
+#    are all gone from the client source, not merely hidden.
+# 2. No implicit local source. The version list starts EMPTY: with zero saved rows the
+#    dialog renders the add-source prompt (`data-dshmu-update-empty="no-sources"`) and the
+#    single Check is disabled. Check walks ONLY the rows the user added by hand. Nothing
+#    is ever seeded — not the default artifacts root, not the Host's own scan root, not a
+#    value carried over from 0.2.10's storage. The rows live in browser localStorage under
+#    the SAME bounded plugin-scoped key `dshmu.update.sources.v1` (`{version:1, items:[…]}`,
+#    at most 20 rows; a host path <= 4096 chars, an https archive URL <= 2048 chars), are
+#    re-validated on read, and every value carrying `user:pass@`, a `?query`, a `#fragment`,
+#    whitespace or control characters is refused, counted and NEVER persisted — no credential
+#    or query token is ever stored. Each row is classified dir | archive | remote and carries
+#    its own 删除 (Delete) plus edit controls; editing or deleting a row drops exactly that
+#    source's stale result rows (both row kinds carry `data-dshmu-source-value`). Add, edit,
+#    delete and close perform no network request at all.
+# 3. The Host narrows to explicit input (the reason 0.2.11 is not client-only):
+#    a. `dir` is now a REQUIRED query parameter of the read-only
+#       GET /api/dsh-model-usage/local-update/versions. A no-argument call answers
+#       400 `dir-required` BEFORE any filesystem access — there is no implicit default
+#       listing left to fall back on. The directory is matched against the Host's own
+#       allow-list (the row-localUpdateArtifactRoot value, then
+#       DSH_MODEL_USAGE_ARTIFACT_ROOT, then the derived workspace root) before any stat,
+#       so an unpermitted directory answers 403 `dir-not-allowed`: the route can never be
+#       used to browse the host. A non-absolute, over-long or control-character-bearing
+#       value is `dir-invalid`; a missing, symlinked or not-a-directory path (or one whose own check is
+#       refused) is 404 `dir-unavailable`, while a root that exists but cannot be listed is honestly 500
+#       `versions-failed` — a permission problem is never shown to the user as "no archives"; any other
+#       internal failure stays 500 `versions-failed`. The scan is
+#       still depth-one, read-only, row-capped (`truncated`), network-free and it installs
+#       nothing. The 200 answer keeps the 0.2.7 keys and adds `latest` plus
+#       `reason: null | "disabled"`:
+#       {source:{kind:'local',path}, currentVersion, latest,
+#        versions:[{path,spec,name,version}], truncated, reason}.
+#    b. A new NON-SCANNING GET /api/dsh-model-usage/local-update/metadata answers the
+#       dialog's context only — {package, currentVersion, discovery:'explicit',
+#       localUpdateCheck, allowedRoots:[{path, origin:'config'|'env'|'workspace'}]} —
+#       reading no directory and listing nothing. Its allowedRoots are rendered ONLY as an
+#       explicit "add this directory" suggestion button
+#       (`data-dshmu-source-action="suggest-add"`) inside the source-manager sub-dialog:
+#       clicking it is the user's add, nothing else writes the list.
+#    c. GET /api/dsh-model-usage/local-update/latest is RETIRED — 410 for every method —
+#       and the client no longer contains that route string at all. The running version
+#       comes from the metadata answer or from a checked dir answer, never from an
+#       implicit scan.
+# 4. The single Check is manual, serial and bounded: at most 20 candidates in row order,
+#    ONE request in flight, late results dropped when the dialog closes or a newer run
+#    starts, no automatic retry and no automatic install. It sends a dir row only to
+#    `versions?dir=`, an archive row only to the unchanged authenticated POST
+#    /api/dsh-model-usage/local-update/preview, and a remote row only to the unchanged
+#    POST /api/dsh-model-usage/remote-update/preview. ONLY strictly validated results are
+#    merged into the displayed list — de-duplicated by the Host's authoritative
+#    `name`/`version`/`spec`, capped at 200 rows, invalid entries counted and never
+#    rendered. Each merged row keeps its EXPLICIT origin as a `data-dshmu-origin` attribute
+#    (dir | archive | remote — 0.2.10's implicit `listing` origin is gone) plus that row's
+#    origin note, and the merged-row count is announced outside the table; every failure is
+#    reported per row with a bounded code plus a `成功 N／失败 M／忽略 K` summary, so a
+#    partial failure can never hide a success.
+# 4e. In this public source tree the DIRECT preview is additionally bounded: the archive a
+#     `POST local-update/preview` names must sit inside one of the Host's own allowed roots,
+#     exactly one `v<semver>` directory deep under the matching file name, and that directory's
+#     `SHA256SUMS.txt` must still match the bytes (403 path-not-allowed, 422 sums-missing,
+#     422 digest-mismatch). This can only refuse more, never reach further: it adds no route,
+#     no readdir and no outbound request, and an archive the `dir` listing produced previews
+#     exactly as before.
+# 5. The install step stays exactly as in 0.2.10: a newer archive's Install opens a separate
+#    native confirmation dialog (确认本地更新, buttons 确认更新 / 返回); an older archive opens
+#    a separate rollback-guide dialog (知道了) and is never live-installed. Neither is inline:
+#    the main dialog stays mounted, the version list keeps its scroll position and its rows
+#    are not rebuilt, the background is inert while a sub-dialog is open, and Escape closes
+#    only the top sub-dialog and returns focus to that row's install button. The official
+#    `pluginManager.installBundle` RPC receives a validated staged or local `file:` spec ONLY
+#    after the explicit 确认更新.
+#
+# 0.2.11 adds no new unsafe capability and relaxes nothing. The trust gates 0.2.9
+# introduced and 0.2.10 carried are intact, and the gate proves it mechanically:
+#
+# a. Every `node:` builtin the 0.2.11 host imports must already be imported by the 0.2.10
+#    host (a strict subset), `node:child_process` is forbidden outright, and the number of
+#    outbound request call sites in the host must not exceed the 0.2.10 count. No build
+#    script, no extraction, no child process, no proxy, no URL credentials.
+# b. Network stays opt-in and bounded. The LOCAL routes (preview, versions, metadata) make
+#    NO network request and never install. Remote update preview is DISABLED BY DEFAULT:
+#    unless the operator sets `remoteUpdateEnabled` true in this row's own settings, the
+#    host performs no outbound request at all — never on page load,
+#    never automatically, never while editing a row. When enabled, at most ONE read-only
+#    HTTPS GET of exactly one archive runs per preview, and only after the user clicks
+#    检查/Check. Bounds unchanged: `remoteUpdateAllowedHosts` (default github.com +
+#    objects.githubusercontent.com, github.com only in the exact
+#    `/owner/repo/releases/download/<tag>/<asset>.tgz` form), `remoteUpdateMaxBytes`
+#    (clamped to <= 16 MiB compressed), `remoteUpdateTimeoutMs` (clamped to <= 60 s),
+#    <= 3 redirects, one in-flight download, DNS answers restricted to public addresses,
+#    TLS verified, staging under `$DSH_HOME/model-usage/remote` (mode 700), SHA256 + size +
+#    identity + version validation, optional `remoteUpdatePins` making a mismatch a 422
+#    `digest-mismatch`. SHA256 is a comparison digest, NOT an authenticity or publisher
+#    guarantee, and nothing here is an atomic-rollback promise.
+# c. The read-only GET /api/dsh-model-usage/remote-update/status route stays on the Host for
+#    compatibility, but the 0.2.11 client never calls it and never polls it, and contains no
+#    `setInterval`/`setTimeout` polling in the update code path.
+# d. The browser never contacts a remote host directly, and the client itself never
+#    downloads or installs anything. The `localUpdateCheck` switch still gates the local
+#    scans (a disabled answer is `reason: "disabled"` with zero filesystem work) and still
+#    does not touch the remote routes; `source.kind` in the versions payload stays `'local'`.
+#
+# The 0.2.8 statistics host surface is otherwise untouched, including the chart contract:
+#
+# a. GET /api/dsh-model-usage/summary?period=total&granularity=month|week|day stays honored
+#    for period=total ALONE. An unknown or empty token, or granularity paired with
+#    period=day|week|month, is answered with 400 before the ledger is read by parameter
+#    validation; it is never a silently ignored parameter. A supplied grain is echoed as a
+#    top-level `granularity` key. `timeline.unit` therefore keeps `week` (a 7-day
+#    Monday-Sunday civil week) beside the preserved `month`, `day` and `hour`; the full set
+#    is month|week|day|month-segment|hour.
+# b. The month window's own chart (period=month) stays on the four fixed within-month
+#    segments under `timeline.unit = 'month-segment'`: days 1-7, 8-14, 15-21 and 22 to the
+#    last day of that month, on half-open civil bounds [segment start 00:00, next segment
+#    start 00:00). The fourth segment is length-driven (28-31 days), never a fifth bucket,
+#    and it ends exactly at the next month's first local midnight — so the segments are
+#    contiguous and NO DAY IS COUNTED IN TWO NEIGHBOURING BUCKETS (no end-day chart
+#    overlap). One month is at most 4 points, so it always fits a single page.
+#
+# Omitting granularity reproduces the 0.2.7 total response exactly, including the body key
+# order. Paging stays 24 buckets per page at every grain (pageSize 24,
+# pageCount = ceil(real buckets / 24), an omitted page returns the latest page, an
+# out-of-range page clamps). The TABLE always aggregates the FULL selected period,
+# independent of the chart grain, the month-segment shape and the chart page.
+#
+# The 0.2.5 page layout, the 0.2.4 chart-footer navigation row, the optional
+# date=YYYY-MM-DD day/week windows, the row id, the injections and the absence of a Config
+# schema all stay exactly as in 0.2.10.
+- insert:
+    - id: dsh-model-usage
+      name: '@local/dsh-model-usage'
