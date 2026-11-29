@@ -140,8 +140,16 @@ jobs:
           set -uo pipefail
           node scripts/ci-gate.mjs --check || exit 1
           node scripts/ci-gate.mjs --matrix || exit 1
-          DECISION=$(node scripts/ci-gate.mjs --decide --event-name "$EVENT" --ref "$REF" --release-tag "$RELEASE_TAG")
-          CODE=$?
+          # `--decide` exits 0 only when this run may upload, and 2 when it may not — a branch push,
+          # a pull request and a manual dispatch are SUPPOSED to end up here with a non-zero code,
+          # that is the whole point of a validation run. The runner executes this body with
+          # `bash --noprofile --norc -e -o pipefail`, and `set -uo pipefail` does not switch errexit
+          # off, so a bare assignment would abort the step (exit 2) before `CODE=$?` could record the
+          # decision. Capture the status with `|| CODE=$?` instead: the outcome is reported, not fatal.
+          # test/integration/b18-ci-gate.test.mjs runs this exact body under `-e` for every trigger,
+          # so the failure cannot come back silently.
+          CODE=0
+          DECISION=$(node scripts/ci-gate.mjs --decide --event-name "$EVENT" --ref "$REF" --release-tag "$RELEASE_TAG") || CODE=$?
           echo "$DECISION"
           if [ "$CODE" -eq 0 ]; then
             echo "gate=planned" >> "$GITHUB_OUTPUT"

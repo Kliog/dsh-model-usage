@@ -18,23 +18,32 @@
  * event clause, or move the step above the version gate. Both changes keep CI green while making a
  * pull request's build reachable under a release-shaped artifact name.
  *
- * So this file does three things instead of trusting the prose:
+ * So this file does four things instead of trusting the prose:
  *  1. reads the workflow's OWN upload predicate and evaluates it over the trigger matrix — there is
  *     no second copy of the condition here that could drift into agreeing with a broken file;
  *  2. mutates the workflow in memory (ungated upload, write scope, a moving action tag, an
  *     ungated `pull_request_target`, upload moved ahead of the version gate) and requires the static
  *     gate to reject each one — a guard nobody tried to trip is not a guard;
- *  3. pins the interpreter's own behaviour, because gate 1 and 2 are only as trustworthy as it is.
+ *  3. pins the interpreter's own behaviour, because gate 1 and 2 are only as trustworthy as it is;
+ *  4. executes the Release-gate step's real `run:` body under a runner-shaped `bash -e -o pipefail`
+ *     for every trigger, because a gate that aborts its own job on a validation run is not a gate —
+ *     `--decide` exits 2 whenever an upload is not planned, which is the normal outcome on a branch
+ *     push, a pull request and a manual dispatch, and errexit turns that into a red build.
  *
  * Honest scope: this evaluates the predicate with this repository's interpreter, which implements
- * the subset GitHub's expression grammar uses here. It is not the runner's evaluator, and no GitHub
- * Actions run has been observed from this machine — see the README's "What is verified" section.
+ * the subset GitHub's expression grammar uses here. It is not the runner's evaluator. Item 4 is the
+ * closest thing to a runner available offline: the step body is executed here, under the same
+ * `bash --noprofile --norc -e -o pipefail` the runner uses, but that is still a local stand-in for an
+ * Actions run — see the README's "What is verified" section.
  *
  * No profile, no network, no install, no DSH, no build output required: only committed files.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 
 import {
   MATRIX,
@@ -222,4 +231,99 @@ test('b18: the workflow never runs a publish, install or fixture probe', () => {
   }
   assert.match(workflowText, /NPM_CONFIG_IGNORE_SCRIPTS: 'true'/)
   assert.match(workflowText, /fetch-depth: 1/)
+})
+
+// ---------------------------------------------------------------------------
+// the gate step's own body, executed under the runner's shell semantics
+// ---------------------------------------------------------------------------
+
+/*
+ * Why this runs the body instead of asserting about it: the bug this pins was invisible to every
+ * check above. `scripts/ci-gate.mjs --decide` returns 2 for "this run must not upload" — the correct,
+ * expected answer on a branch push, a pull request and a manual dispatch — and the step read it with
+ * `DECISION=$(…)` followed by `CODE=$?`. GitHub runs a `run: |` block with
+ * `bash --noprofile --norc -e -o pipefail`; `set -uo pipefail` inside the body does not turn errexit
+ * back off, so the failing substitution ended the step at exit 2 before `CODE=$?` ever ran. The
+ * predicate, the matrix and the static gate were all green; only the job was red, on every non-tag
+ * trigger. No in-memory evaluation of the `if:` line could see that.
+ *
+ * So: extract the real body out of ci.yml and execute it the way the runner would, once per trigger.
+ * If someone reintroduces the bare assignment, this test fails locally, before a push.
+ */
+
+const REPO = resolve(dirname(WORKFLOW_PATH), '..', '..')
+
+/** The gate step's `run: |` body, dedented, exactly as the runner would receive it. */
+function gateStepBody(text) {
+  const lines = text.split(/\r?\n/)
+  const start = lines.findIndex(l => /^ {6}- name: Release gate/.test(l))
+  assert.notEqual(start, -1, 'no "Release gate" step in ci.yml — this test would pass vacuously')
+  let end = lines.length
+  for (let i = start + 1; i < end; i++) if (/^ {6}- /.test(lines[i])) { end = i; break }
+  const run = lines.findIndex((l, i) => i > start && i < end && /^ {8}run: \|\s*$/.test(l))
+  assert.notEqual(run, -1, 'the gate step no longer uses a block-scalar `run: |` — nothing to execute')
+  const body = []
+  for (let i = run + 1; i < end; i++) {
+    const line = lines[i]
+    if (line.trim() === '') continue
+    if (!/^ {10}/.test(line)) break
+    body.push(line.replace(/^ {10}/, ''))
+  }
+  assert.ok(body.length >= 10, `extracted only ${body.length} body line(s) — the extractor is out of date`)
+  assert.ok(!body.some(l => /\$\{\{/.test(l)), 'the extracted body contains an Actions expression — wrong slice')
+  return body.join('\n') + '\n'
+}
+
+const GATE_BODY = gateStepBody(workflowText)
+
+const RUNNER_SHELL = ['--noprofile', '--norc', '-e', '-o', 'pipefail']
+
+const GATE_TRIGGERS = [
+  { name: 'push on main', event: 'push', ref: 'refs/heads/main', releaseTag: 'false',
+    gate: 'skipped', reason: 'is not a version tag push' },
+  { name: 'pull_request from a fork', event: 'pull_request', ref: 'refs/pull/9/merge', releaseTag: 'false',
+    gate: 'skipped', reason: 'is validation only' },
+  { name: 'workflow_dispatch pinned to the tag', event: 'workflow_dispatch', ref: 'refs/tags/v0.2.12',
+    releaseTag: 'true', gate: 'skipped', reason: 'is validation only' },
+  { name: 'push of the version tag', event: 'push', ref: 'refs/tags/v0.2.12', releaseTag: 'true',
+    gate: 'planned', reason: 'version tag push, all checks passed' },
+]
+
+for (const t of GATE_TRIGGERS) {
+  test(`b18: the gate step survives runner errexit — ${t.name}`, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b18-gate-'))
+    const out = join(dir, 'github_output')
+    try {
+      writeFileSync(out, '')
+      const r = spawnSync('bash', [...RUNNER_SHELL, '-c', GATE_BODY], {
+        cwd: REPO, encoding: 'utf8', timeout: 180_000,
+        env: { ...process.env, EVENT: t.event, REF: t.ref, RELEASE_TAG: t.releaseTag, GITHUB_OUTPUT: out },
+      })
+      // Missing bash is a broken environment, not a reason to skip: an unrun check must never be
+      // counted as a pass, and the post-pack run grades skips.
+      assert.equal(r.error, undefined, `could not run bash: ${r.error && r.error.message}`)
+      assert.equal(
+        r.status, 0,
+        `the step aborted (exit ${r.status}) instead of recording the decision — errexit is back:\n`
+        + `--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`,
+      )
+      const written = readFileSync(out, 'utf8')
+      assert.match(written, new RegExp(`^gate=${t.gate}$`, 'm'), `wrong gate outcome for ${t.name}: ${written}`)
+      assert.match(written, new RegExp(`^releaseTag=${t.releaseTag}$`, 'm'), 'releaseTag must pass through')
+      assert.match(written, /^decision=upload=/m, 'the decision line must be written, not swallowed')
+      assert.ok(r.stdout.includes(t.reason), `stdout lost the reason "${t.reason}": ${r.stdout}`)
+      // a validation run must be visible in the log; the tag build must say it will upload
+      assert.ok(r.stdout.includes(`::notice::release gate: upload=${t.gate === 'planned' ? 'planned' : 'skipped'}`),
+        `notice missing: ${r.stdout}`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
+test('b18: exactly one trigger plans an upload and the others all complete with a recorded skip', () => {
+  const planned = GATE_TRIGGERS.filter(t => t.gate === 'planned')
+  assert.deepEqual(planned.map(t => t.name), ['push of the version tag'],
+    'the trigger table must mirror the upload policy, not drift from it')
+  assert.equal(planned.length, 1)
 })
