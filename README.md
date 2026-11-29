@@ -1,921 +1,358 @@
 # Model usage 0.2.12
 
-[English](README.md) · [中文](README.zh.md)
+[中文](README.zh.md) · [English](README.md)
 
-**A DSH Web GUI plugin: model-usage statistics for your own DeepSeek Harness.** A sidebar
-entry (“Model usage” / 用量统计) opens a statistics page with **total / month / week / day**
-windows, a multi-model token trend chart (24 buckets per page, hover and click-to-pin,
-grouped exact values, compact K/M/B/T), a day/week history row, and an update dialog whose
-only action is an explicit **Check** over sources you added by hand. It counts only calls
-made after it is enabled, and records no conversation content and no credentials.
+**MIT** · **[Release v0.2.12](https://github.com/Kliog/dsh-model-usage/releases/tag/v0.2.12)** · **DSH Web `>=0.2.2-0 <0.3.0`** · **local ledger, no telemetry** · **remote update off by default**
 
-## Quick start — which file to download, how to verify it, how to install it
+Model-usage statistics for your own DeepSeek Harness, inside the DSH Web GUI: four calendar windows,
+one multi-model token trend chart, one per-model table, and an update dialog whose only action is a
+manual **Check** over sources you added yourself. It counts calls made after it was enabled.
 
-**Release status: no prebuilt package yet.** `v0.2.12` has not been tagged and no GitHub
-Release exists, so there is **nothing to download from Releases right now** — build the
-tarball from this source tree instead. When `v0.2.12` is published, the files to look at are:
+**Download · verify · install:** [`local-dsh-model-usage-0.2.12.tgz`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/local-dsh-model-usage-0.2.12.tgz) + [`SHA256SUMS.txt`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/SHA256SUMS.txt) → `sha256sum -c SHA256SUMS.txt` → **Plugins → Add plugin**. Full steps: [Quick start](#quick-start--which-file-how-to-verify-it-how-to-install-it).
 
-| File | What it is |
+![The Model usage page (English UI), rendered offline from the shipped v0.2.12 client bundle against synthetic fixture data: an amber DEMO DATA banner above the page, a centred content column, the 总/月/周/日 window tabs (总 = total, selected), a 24-bucket multi-model token trend chart with one point clicked and pinned plus its grouped exact-value tooltip, the Months/Weeks/Days grain switch and the 1/5 pager in the chart footer, and the per-model token table below it.](assets/usage-demo-en.png)
+
+*Synthetic sample data. Rendered offline from the shipped v0.2.12 client bundle (`dist/client.js` of
+`local-dsh-model-usage-0.2.12.tgz`, build id `client sha256:dd5aec2ac60f`, tarball SHA-256 `2fb55e0c…429f`,
+source commit `3dfe426`) against a stubbed Host API — **not** a capture of a running DSH instance: nothing
+was installed, no DSH process ran, no ledger was read, no request left the machine. Every
+number, model name, version and path in it is fixture data; the window tabs stay 总/月/周/日 in both UI
+languages by design.*
+
+*Capture 2026-11-30 (Asia/Shanghai) · 1440×918 px (the plugin page inside a 1160 CSS-px main panel, DPR
+1.25) · light theme, colour tokens copied from DSH `0.2.2-rc.3` · view: **Model usage / 用量统计**, 总
+window, chart grain **day**, one point pinned · the DSH sidebar and top bar are deliberately not drawn ·
+fixture seed `20261127` · this image is repo-only: root `assets/` stays outside the package `files`
+whitelist, so it renders on this page and ships in no tarball — the published `v0.2.12` archive contains no
+image, and the sentences above, not the picture, are the evidence.*
+
+> **DSH Web `>=0.2.2-0 <0.3.0`** is a *declared* range (`engines.dsh`, validated at install and startup).
+> This tree ships source, **not installed** code: nothing was installed into a profile, restarted, or
+> viewed in a live DSH page here. The evidence classes are separated in
+> [Which DSH Web does this run on?](#which-dsh-web-does-this-run-on-declared-vs-measured).
+
+## At a glance
+
+| | |
 |---|---|
-| `local-dsh-model-usage-0.2.12.tgz` | **the installable DSH package**, attached to the `v0.2.12` **Release** |
-| `SHA256SUMS.txt` | its checksum manifest, in the same Release |
-| `Source code (tar.gz / zip)` | **not** a package — GitHub's automatic archive of the tag |
+| 📊 **Four windows** | total · month · week · day (the tabs themselves always read 总/月/周/日, in both UI languages), as calendar windows in the browser's IANA time zone; a week is a **Monday**–Sunday civil week |
+| 📈 **One chart, one line per model** | **24 buckets per page** at every grain; hover for the grouped exact value, click to pin a point, **Esc** to release it |
+| 🔀 **Chart grain** | the **total** window switches `month\|week\|day`; the **month** window plots four fixed segments **1-7, 8-14, 15-21, 22 to month-end** (`timeline.unit: 'month-segment'`) |
+| 🧾 **Per-model table** | always the whole selected period, independent of the chart page: `requests`, `unknownRequests`, `uncachedInputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `outputTokens` |
+| 🕘 **Dated history** | previous / next plus a `date=YYYY-MM-DD` field, both in the chart footer row (day and week windows) |
+| 🔌 **Update (local)** | explicit source rows and one manual **Check**; opening a dialog, adding a row or reading a list installs nothing and touches no network |
+| 🔒 **Honest counts** | a call with no usable token report counts as a request and an `unknownRequest`, never as zero tokens; nothing is priced, so the page is not an invoice |
+
+## Quick start — which file, how to verify it, how to install it
+
+### 1 · Download — pinned to the `v0.2.12` tag (links re-checked by real download on 2026-11-30)
+
+| File | Size | What it is |
+|---|---|---|
+| [`local-dsh-model-usage-0.2.12.tgz`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/local-dsh-model-usage-0.2.12.tgz) | 284 277 B | **the installable DSH package** |
+| [`SHA256SUMS.txt`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/SHA256SUMS.txt) | 99 B | its checksum manifest |
+| [`release-manifest.json`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/release-manifest.json) | 1 144 B | source commit, tool versions, verified / not-verified lists |
+| *Source code (tar.gz / zip)* | — | **not a package** — GitHub's automatic archive of the tag |
 
 > **Only the `.tgz` attached to a Release is an installable package; GitHub's auto-generated
-> “Source code” archives are not.** They carry no `files`-whitelist check, ship no
-> `SHA256SUMS.txt`, and contain no built `dist/`, so DSH cannot load them as a bundle.
+> “Source code” archives are not.** They carry no `files`-whitelist check, ship no `SHA256SUMS.txt`
+> and contain no built `dist/`, so DSH cannot load one as a bundle.
 
-**1. Build the package from source** — needs Node.js 22.18+ (this release was built and
-verified on node `v24.22.3` with npm `11.19.1`) plus a `tar` that can list and extract gzipped
-tarballs. No `npm install`, no lockfile, no build-script approval:
+Prefer the page over the command line: [Releases → v0.2.12](https://github.com/Kliog/dsh-model-usage/releases/tag/v0.2.12).
+Do **not** build a download URL from `releases/latest` plus a versioned file name — `latest` moves,
+the file name does not.
 
-```sh
-npm run build        # gate the sources, emit dist/
-npm run test:all     # host unit + client harness + integration tests
-npm run pack:local   # -> ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz + SHA256SUMS.txt
-```
-
-**2. Verify** — from the directory that holds both files. The manifest stores the bare file
-name after two spaces, so the check keeps working when you move the pair together:
+### 2 · Verify — offline, no `gh`, no trust in the transport
 
 ```sh
+curl -LO https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/local-dsh-model-usage-0.2.12.tgz
+curl -LO https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
 # expected: local-dsh-model-usage-0.2.12.tgz: OK
 ```
 
-**3. Install** — through an official DSH path only: the GUI's **Plugins → Add plugin**
-(tarball / local path), or the CLI:
+The manifest stores two spaces and the bare file name, so the check keeps working when you move the
+pair together. The published digest is
+`sha256 2fb55e0c45c58fddae9d32d89faa0fc7ac1e4a21569df766f66bf5a288cc429f`; `release-manifest.json`
+records the same value plus `sourceCommit 3dfe4263…`. A checksum proves *integrity*, not authorship.
+
+### 3 · Install — an official DSH path, and a restart that is always your decision
+
+GUI: **Plugins → Add plugin** → pick the tarball (or its local path). CLI:
 
 ```sh
-dsh plugin --profile <name> add ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz
+dsh plugin --profile <profile-name> add ./local-dsh-model-usage-0.2.12.tgz
 ```
 
-Upgrading is **remove the old version first, then add the new tarball**; installing over an
-already-selected bundle fails with `already-installed` and changes nothing. Rollback is the
-same official path with the previous tarball. **Do not install from `main` or from a `github:`
-source**: that makes what you run depend on that day's commits. Nothing in this repository
-installs, enables, disables, restarts or replaces a running service.
+- Installing **does not restart anything**. A newly added or replaced bundle is composed on the next
+  DSH Web host restart, and a window refresh alone will not load server-side code — so plan the
+  restart, and skip it on a shared or production host until you mean to take it.
+- Upgrade is **remove the old version first, then add the new tarball**; installing over the
+  already-selected bundle fails with `already-installed` and changes nothing. Rollback is the same
+  official path with the previous tarball. tarball-installed packages have **no Versions / Update
+  block** in the GUI, so an older release is never recommended to you automatically.
+- **Never install from `main` or from a `github:` source spec**: what you would run then depends on
+  that day's commits, and it needs approval for build scripts.
+- **Never enable two versions at the same time** (`never enable 0.1.0 … 0.2.11 and 0.2.12 together`):
+  two active copies double-count calls and register the same routes twice.
 
-- **Applies to DSH:** `>=0.2.2-0 <0.3.0` (`engines.dsh`, checked at install and at startup).
-  Measured here against DSH `0.2.2-rc.3` by static and offline checks only.
-- **Verified / not verified:** the build gates and the offline test suites are reproducible
-  from a clean clone; a real browser render, a real install into a real profile, and the
-  update dialogs' behaviour inside DSH are **not** verified by them — see
-  [What is verified, and what is not](#what-is-verified-and-what-is-not).
-- **Source repository:** `https://github.com/Kliog/dsh-model-usage` — public, `main` is
-  `3f3e6d4612ac6964c8e96fcfd74feb91e266719d`. No tag and no Release has been published yet.
-- **Licence:** MIT, see [LICENSE](LICENSE). Third-party/runtime obligations and the two
-  open attribution items are listed in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
+After the restart, open **Model usage / 用量统计** in the sidebar.
 
-## What this release is
+## Which DSH Web does this run on? (declared vs measured)
 
-**0.2.12 is a packaging release; the shipped code is the 0.2.11 contract.** The host and the
-client are unchanged from 0.2.11: every route, refusal code, trust gate and dialog described
-below is exactly what 0.2.12 ships. The version exists so this public source tree gets an
-installable artifact of its own, a bilingual download page and CI. **`0.2.11` is deliberately
-skipped as a release number** — it was built in the maintainer's private tree, was never
-published, and these sources differ from it, so it is never rebuilt, republished or replaced.
-See [docs/HISTORY.md](docs/HISTORY.md) and [docs/UPGRADE.md](docs/UPGRADE.md).
+| Statement | Evidence class |
+|---|---|
+| Supports DSH `>=0.2.2-0 <0.3.0` | **declared** — `engines.dsh` in `package.json`; DSH validates the range at install and at startup. The `-0` bound is deliberate: semver orders `0.2.2-rc.3` *below* `0.2.2`, so a bare `>=0.2.2` would refuse the prereleases this plugin targets. |
+| The range and every documented contract hold on a clean checkout | **measured offline** — `npm run check:base`, `npm run build`, `npm run test:all` (host unit + client harness + integration), all with synthetic fixtures and no network. |
+| Behaviour around DSH `0.2.2-rc.3` | **compared statically** against that installation's sources and docs, not executed inside it. |
+| Installed into a real profile, rendered in a real browser, restarted | **not installed.** No real install and no trial render: this is a source release, nothing in this repository was installed, enabled, restarted or replaced on any machine, and the shipped pixels were never viewed in a live DSH page. Treat every range statement above as a declaration until you run it yourself. |
 
-Model usage statistics for the DSH web GUI. The plugin adds a sidebar entry
-("Model usage" / 用量统计) that opens a standalone statistics page with four
-windows: **total, month, week, day**. The page keeps the 0.2.1 interactive
-multi-model token trend chart (24-bucket pages, hover/click-to-pin, grouped
-exact values), the 0.2.2 **Update (local)** action, the 0.2.4 chart-footer
-day/week history row and the 0.2.5 centred/scrollable page. **0.2.8 changed the
-chart time grain** — the **total** window gained an optional grain switch —
-**month | week | day** (natural calendar month stays the default, the week bucket
-being a 7-day **Monday**-Sunday civil week), and the **month** window's own chart
-moved from day-by-day buckets to the four fixed within-month segments **1-7,
-8-14, 15-21, 22 to month-end** under `timeline.unit: 'month-segment'`, which ends
-on the last day of that month so there is **no overlap at the end day**. Paging
-stays at **24 buckets per page** at every grain, and the table below the chart
-still aggregates the **full period** regardless of grain or chart page. **0.2.10
-kept that grain and turned the folded address input into an independent
-source-manager modal; 0.2.11 keeps all of it and makes the check explicit-only**:
-the update dialog footer now carries exactly **one** Check, `检查最新本地版本` and
-`重新读取版本列表` are removed, no source is implicit any more — **even an existing local
-archive directory must be added by hand** — and on the Host `dir` becomes required on
-the versions route, a non-scanning `metadata` route is added, and `local-update/latest`
-is retired to `410`. **0.2.7 extends the in-place Update (local)
-action into a local-sources modal**: a second authenticated, read-only route —
-`GET /api/dsh-model-usage/local-update/versions` — lists every validated local
-archive of this package, the modal shows that list with a Newer / Current / Older
-label per row, and the retained preview plus the explicit native confirmation
-still gate every install.
+Optional probes that *would* touch a DSH installation are deliberately outside build/test/pack:
+`npm run check:dsh` and `npm run install-check` redirect `DSH_HOME` and `TMPDIR` under
+`./.cache/assembly/`, bootstrap a throwaway profile and never touch a real one — but they are not
+run here, so the in-app surface is reported as **unverified**, not passed.
 
+## Build from source
 
-## 0.2.11: one footer Check, explicit sources only, `dir` required on the Host
+Requires **Node.js 22.18+** (built and verified on node `v24.22.3`, npm `11.19.1`), **npm**, and a
+`tar` that can list and extract gzipped tarballs. No `npm install`, no lockfile, no build-script
+approval: the host imports only `node:` built-ins and the client factory requires only `react`, which
+the DSH Web runtime provides.
 
-**0.2.11 is not client-only.** The statistics surface, the preview route and both remote
-routes stay exactly as 0.2.10 shipped them, but three discovery routes move so that no
-check source can be implicit:
-
-- `GET /api/dsh-model-usage/local-update/versions` **requires `dir`**. Without it the
-  answer is `400 dir-required` **before any filesystem access**; a directory the Host does
-  not allow is `403 dir-not-allowed` **before any stat**. The directory may only select one
-  of the roots the operator already configured (`localUpdateArtifactRoot` →
-  `DSH_MODEL_USAGE_ARTIFACT_ROOT` → the derived workspace root), so the route can never be
-  used to browse the host. The scan stays read-only, depth-one, capped and network-free,
-  and the answer keeps the 0.2.7 keys plus `latest` and `reason`.
-- A **new, non-scanning** `GET /api/dsh-model-usage/local-update/metadata` answers
-  `{package, currentVersion, discovery:"explicit", localUpdateCheck, allowedRoots:[{path, origin}]}`.
-  It reads no directory and lists nothing; its `allowedRoots` are rendered **only** as an
-  explicit `添加此目录` suggestion button that the user has to click.
-- `GET /api/dsh-model-usage/local-update/latest` is **retired** — `410` for every method —
-  and the client source no longer contains it, because that route was the last implicit
-  local source.
-
-On the client:
-
-- **Exactly one Check.** The footer holds two buttons and nothing more:
-  `更新来源与自定义路径` and, last, `检查`. The source-manager modal has no Check of its own;
-  0.2.10's `检查最新本地版本` and `重新读取版本列表` buttons, their DOM markers and their locale
-  keys are removed — not hidden.
-- **Nothing implicit.** The dialog opens **empty** with the add-source prompt
-  (`data-dshmu-update-empty="no-sources"`) and the single Check **disabled**. Check walks
-  **only** the rows the user added, and **an existing local archive directory counts as a
-  row only after the user adds it**. No default path, no auto-seeded root, no auto-run on
-  open, on refresh, on a storage event or on browsing.
-- **Three explicit source kinds.** `dir` (absolute host directory → `versions?dir=`),
-  `archive` (absolute host `.tgz` path → the unchanged preview route, bounded to the strict
-  `v<semver>/local-dsh-model-usage-<same semver>.tgz` layout — a `.tar.gz` spelling is not it) and `remote`
-  (`https` archive URL → the unchanged remote preview route). Rows keep living in the same
-  bounded `localStorage` key `dshmu.update.sources.v1` (≤20 rows, re-validated on read,
-  credentials / `?query` / `#fragment` refused and never persisted); editing or deleting a
-  row drops exactly that source's merged rows.
-- **Safety unchanged, and provably so.** No new module import, no child process, no new
-  outbound call site, no unauthenticated route; remote preview stays **off by default**
-  behind `remoteUpdateEnabled`; the versions/preview/metadata routes make no network
-  request and install nothing; an older archive is still never live-installed and only
-  points at the official remove-then-install rollback; installing still requires the
-  separate `确认本地更新` dialog and an explicit `确认更新`.
-
-## 0.2.10: an independent source-manager modal, a manual Check, layered sub-dialogs
-
-0.2.10 was still the same package and the same row, and it was a **client-only**
-release: its Host source was the 0.2.9 host with a version stamp, so **no route, no
-response field and no trust gate moved** — 0.2.10's build gate compared the two host
-sources with comments normalised away and refused any real difference. (0.2.11 replaces
-that equality gate with the surface gate described above.)
-
-- **The addresses moved out of the dialog into a modal of their own.** 0.2.9's
-  single folded `<details>` input is retired — no `<details>` is rendered at all.
-  The main dialog footer's first button, `更新来源与自定义路径` / *Update sources &
-  custom path*, opens the **source-manager modal** (`role="dialog"`,
-  `aria-modal="true"`): **one persistent row per saved address**, each row with
-  **its own `删除` / Delete button at its right end**, above one compact field with
-  an `添加` / Add button. `完成` / Done closes it; Esc returns to the update dialog.
-- **One bounded browser key, and no secrets in it.** Rows live in `localStorage`
-  under `dshmu.update.sources.v1` (`{version:1, items:[…]}`, **at most 20 rows**;
-  a host archive path ≤4096 characters, an `https` archive URL ≤2048 characters).
-  Every value is validated before the write **and again after the read**: anything
-  carrying credentials (`user:pass@`), a `?query`, a `#fragment`, whitespace or
-  control characters, a non-`https` scheme, or a shape that is neither an absolute
-  host `.tgz` path nor an `https` archive address is refused and counted,
-  **never persisted** — so no credential or query token ever lands on disk, and
-  nothing is written into the package directory, the profile or the ledger.
-- **Adding, opening and deleting perform no network request at all.** Those three
-  actions touch in-memory state and `localStorage` only.
-- **`检查` / Check is the last button in the main footer, beside the source
-  button, and it is manual.** A 0.2.10 run walked the current default path first, then the
-  saved, recognised rows in row order: **at most 20 candidates, one request in
-  flight, late results discarded when the dialog closes or a newer run starts, no
-  automatic retry, no automatic install** — and it uses only the **existing**
-  routes and **existing** response fields (`GET local-update/versions`, `POST
-  local-update/preview`, `POST remote-update/preview`; the read-only `GET
-  remote-update/status` stays on the Host but the client never calls or polls it).
-- **Only validated results merge, and nothing is hidden.** A row enters the list
-  only on the Host's authoritative `name`/`version`/`spec`; duplicates collapse on
-  that triple, the display caps at **200 rows**, illegal entries are counted and
-  never rendered, provenance stays visible as attributes plus a per-row note
-  (`data-dshmu-origin` / `data-dshmu-install-channel` = `listing|local|remote`) —
-  there is no separate staged-badge. The run reports per-candidate failure codes
-  plus `检查完成：成功 N 条，失败 M 条，忽略 K 条`, so a partial failure never hides a
-  success.
-- **Install and rollback are their own sub-dialogs, and the list does not jump.**
-  A *Newer* row opens `确认本地更新` (`确认更新` / `返回`); only that explicit
-  confirmation hands the official `pluginManager.installBundle` RPC the validated
-  staged or local spec. An *Older* row opens the separate rollback-guide dialog
-  (`知道了`) and never a live install. The main version list stays mounted, is not
-  rebuilt, **keeps its scroll position**, the background is `inert` while a
-  sub-dialog is open, and Esc closes only the top layer and returns focus to that
-  row's install button.
-
-## 0.2.9: one address input, local or remote (remote off by default) — retained surface
-
-0.2.9 is still the same package and the same row. It touched only the folded
-`<details>` in the update dialog, which then held **one free-text address input**,
-one kind-aware hint and one **Check** button; the 0.2.7/0.2.8 source radio pair,
-duplicate explainer lines, read-only archive-directory row and disabled GitHub
-placeholder are gone. Enter did the same as Check. The value classifies itself
-with string logic only — no request, timer or file read. **0.2.10 retired that
-single input in favour of the persistent source rows above; the classification
-rule itself is unchanged:**
-
-- an **absolute DSH host path** ending `.tgz` takes the unchanged
-  `POST /api/dsh-model-usage/local-update/preview` (bounded to the strict
-  `v<semver>/local-dsh-model-usage-<same semver>.tgz` layout below) and the unchanged
-  native confirmation; a `.tar.gz` spelling is not saved and is never previewed, while
-  a remote `https` link still accepts both spellings;
-- an **`https://` archive link** (or a bare `github.com/owner/repo`, normalised to
-  `https://` before sending) takes the new
-  `POST /api/dsh-model-usage/remote-update/preview`; the response's staged
-  `file:` spec goes through the same explicit confirmation;
-- anything else disables Check and sends nothing.
-
-**Archive links only.** The remote source wants a direct `.tgz`/`.tar.gz` link.
-`github.com` is accepted only for the exact
-`/owner/repo/releases/download/<tag>/<asset>.tgz` shape; a repository page,
-release page, tag page or source archive is refused with `unsupported-form`, not
-guessed at. Other allow-listed hosts accept any `https` path with that suffix.
-
-**Remote is off by default, and that is enforced on the Host.** Unless the raw
-row config contains `remoteUpdateEnabled: true` (the boolean, not a truthy
-string), the remote preview answers `503 remote-disabled` without reading the
-body, the read-only `GET /api/dsh-model-usage/remote-update/status` answers
-`enabled: false`, and **no outbound request happens** on page load, dialog open,
-typing or automatic refresh — only an explicit **Check** can start one. The
-`localUpdateCheck` switch still governs only the two local scans; the local
-preview/latest/versions routes remain network-free.
-
-- **Allow-list.** `remoteUpdateAllowedHosts` defaults to `github.com` +
-  `objects.githubusercontent.com`. A configured list is trimmed and filtered to
-  valid hostnames (wildcards and `@` entries are dropped); if any valid entry
-  remains it **replaces** the defaults rather than extending them, and matching
-  is exact — no wildcard or subdomain. `https:` and the default port only, no URL
-  credentials, no IP literal, no local-only host suffix; redirects are followed
-  at most **3** times and each hop is revalidated; a configured proxy is refused
-  (`proxy-unsupported`), never bypassed.
-- **Bounds and pins.** `remoteUpdateMaxBytes` caps the compressed archive at
-  **16 MiB** by default and at most (configured values clamp to 1 KiB…16 MiB);
-  `remoteUpdateTimeoutMs` defaults to 15,000 ms (clamp 3,000…60,000 per request);
-  one preview runs at a time. Optional `remoteUpdatePins` maps a SemVer version
-  to a 64-hex SHA256; a mismatch is `422 digest-mismatch`. A pin is a **comparison
-  digest, not a signature or an authenticity guarantee**.
-- **Staging, never an install.** Verified bytes are written under
-  `$DSH_HOME/model-usage/remote` (mode 700, files 600); nothing is extracted or
-  executed. The preview alone installs nothing; only the operator's Confirm hands
-  the staged `spec` to the official `pluginManager.installBundle` with the
-  unchanged `expected` identity. The browser never contacts the remote host
-  directly, and a remote URL never reaches the local preview route (nor a local
-  path the remote one).
-- **Not a registry or Git client.** There is no package-name lookup, no
-  repository clone, no source-archive handling and no build script.
-
-## 0.2.8: chart time grain (total: month | week | day; month window: four segments) — retained by 0.2.10
-
-0.2.8 touches the chart buckets only. The statistics windows, the table, the
-route surface beneath them and every 0.2.7 control stay as they were.
-
-- **The total window is switchable.** `GET /api/dsh-model-usage/summary`
-  `?period=total&granularity=month|week|day` picks the timeline grain for the
-  total chart: `month` (natural calendar month, the default and the 0.2.7
-  behavior), `week` (a 7-day **Monday**-Sunday civil week, so the week always
-  starts on Monday) or `day` (one civil day). The switch sits in the chart footer
-  row beside the retained 0.2.4 day/week navigation, as three `aria-pressed`
-  buttons; the chosen grain is held in memory for the page session only - no
-  `localStorage`, no URL query, no profile or ledger write.
-- **Invalid pairings are refused before any data is read.** `granularity` is
-  accepted with `period=total` alone: an unknown or empty token, or a grain sent
-  with `period=day|week|month`, answers `400` from parameter validation **before
-  the ledger is read**, and is never silently ignored. When accepted, the body
-  echoes it as a top-level `granularity` key. **Omitting `granularity` reproduces
-  the 0.2.7 total response exactly**, including its body key order
-  (`period, tz, enabledAt, generatedAt, totals, rows`).
-- **The month chart now uses four fixed segments.** `period=month` buckets the
-  month into `timeline.unit: 'month-segment'` - days **1-7, 8-14, 15-21, 22 to
-  month-end** - instead of one bucket per day. The openings are fixed at 1, 8, 15
-  and 22; the fourth segment is length-driven (28-31 days) so a month is never a
-  fifth bucket. Bounds are half-open civil ranges, and segment four ends exactly
-  at the next month's first local midnight: the four tile the month with no gap,
-  **no day is counted in two neighbouring buckets, and there is no overlap at the
-  chart's end day** (a November segment 4 shows `2026-11-22 ~ 2026-11-30`, never a
-  December date).
-- **Paging is unchanged at every grain: 24 buckets per page.** `pageSize` stays
-  24, `pageCount = ceil(real buckets / 24)`, an omitted `page` returns the newest
-  page, an out-of-range page clamps. A month now renders at most 4 points, so it
-  always fits one page.
-- **The table below the chart always aggregates the whole period.** `totals` and
-  `rows` cover the full selected window no matter which grain is chosen and no
-  matter which chart page is showing; only `timeline` moves. The buckets therefore
-  partition the table total (bucket sum = `totals` for the same request).
-- **The x-axis no longer prints overlapping labels.** Tick stride is computed per
-  page from the widest label that page actually contains (so a 24-hour axis cannot
-  collide at `22:00` / `23:00`), the terminal tick is always kept, and the tick
-  that would collide with it gives way. Because the first label is anchored
-  `start` and the last `end`, each of those two occupies a full label width
-  inward, so the outermost pair yields once more — an 11-character `week` label
-  on a 24-bucket page is clear of its neighbour instead of overlapping it by
-  roughly a third of a label. Data points, lines, halos, hit areas and
-  tooltips are untouched.
-- **Everything else is preserved**: the 0.2.7 local-sources modal and its read-only
-  `GET /api/dsh-model-usage/local-update/versions` scan (zero network requests,
-  GitHub kept as an extension point only), the preview POST and explicit native
-  confirmation, the optional
-  `date=YYYY-MM-DD` day/week windows, the 0.2.5 centred scrollable page and the
-  usage ledger.
-
-## 0.2.7: local update sources (version list modal, local by default) — retained by 0.2.10
-
-The 0.2.6 answer told you whether *one* newer build existed. When an update needs
-undoing, that is not the question — the question is which releases this host
-actually has, and which of them are safe to touch. 0.2.7 adds one more
-authenticated, **read-only** route beside the first:
-
-```
-GET /api/dsh-model-usage/local-update/versions
--> 200 { "source": { "kind": "local", "path": "…/default-workspace/artifacts" },
-         "currentVersion": "0.2.7",
-         "versions": [ { "path": "…/v0.2.7/local-dsh-model-usage-0.2.7.tgz",
-                         "spec": "file:…/v0.2.7/local-dsh-model-usage-0.2.7.tgz",
-                         "name": "@local/dsh-model-usage", "version": "0.2.7" },
-                       { "path": "…/v0.2.6/local-dsh-model-usage-0.2.6.tgz", "…": "…" } ],
-         "truncated": false }
--> 200 { "source": { "kind": "local", "path": null },
-         "currentVersion": "0.2.7", "versions": [], "truncated": false }
+```sh
+npm run check:base   # metadata, patch row, locale, docs, icon, public-tree hygiene
+npm run build        # gate the sources, emit dist/
+npm run test:all     # host unit + client harness + integration
+npm run pack:local   # -> ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz + SHA256SUMS.txt
 ```
 
-- **All valid releases, newest first.** `versions` is every archive under the one
-  trusted host-side root that passes the same checksum + identity validation the
-  newest check requires — older, current and newer alike, sorted by SemVer
-  precedence descending. `source.kind` is always `'local'`; `source.path` is
-  `string | null` (the scanned directory, or `null` when there is no usable root
-  or the scan is switched off). `truncated: true` means a scan bound stopped the
-  listing early, so the dialog says the list may be incomplete rather than
-  implying it is whole. Absence is a normal 200 with `versions: []`, never a 404;
-  `500 {"error":"versions-failed"}` is reserved for a genuine internal failure.
-- **The modal.** **Update (local)** / 「更新（本地）」 no longer opens an inline
-  panel; it opens a real dialog in DSH's `shell.overlay` slot — `role="dialog"`,
-  `aria-modal`, labelled by its title, backdrop, focus taken and returned, Tab
-  confined, **Esc** to close (ignored while an install or cancel is in flight, so
-  a running update cannot be dismissed by accident). Its table is
-  本机可用版本 / "Local builds on this host", it names the running version, and it
-  had an explicit 重新读取版本列表 / "Reload version list" button until 0.2.11 removed it.
-  No timers, no
-  polling, one request in flight, its own throttle.
-- **Local is the default source; the manual path is folded away.** The dialog
-  reads from the scanned local directory by default (本机目录（默认） / "Local
-  directory (default)") and shows that read-only root path. The custom host-path
-  input, the source choice and the check-latest area live in a collapsed
-  更新来源与自定义路径 / "Update source and custom path" `<details>` that starts
-  closed, so the normal path is "open → pick a row". A 0.2.6 `local-update/latest`
-  refresh and the default path it filled worked exactly as before 0.2.11 retired that
-  channel to `410`.
-- **Labels, and what each row is allowed to do.** Status is computed from SemVer
-  precedence in the client, not trusted from a file name:
-  *Newer* / 可更新 → its install button runs the **unchanged** preview POST and
-  then the explicit native confirmation, and only then `installBundle`;
-  *Current* / 当前 → the install button is disabled ("already running");
-  *Older* / 较旧 → **never a live install**: the row only explains the official
-  rollback (remove the running version on the Plugins page, then install the
-  archived older tarball — the official remove → install order), and
-  no preview and no RPC is attempted. The list adds no downgrade path: the
-  retained preview still refuses anything not strictly newer.
-- **Nothing is installed by opening the list.** Reading versions performs no
-  write, no child process and **zero network requests**; the GitHub source row is
-  a disabled placeholder with a "planned, this build performs no network
-  requests" note — an extension point in the response shape, not a feature. Rows
-  that fail strict field validation are dropped and counted, never rendered.
-- **Kill switch shared.** `localUpdateCheck: false` turns off both scans: the
-  newest check answers `{ "update": null }` and the list answers
-  `source.path: null` with an empty `versions`, touching no filesystem.
+The source-built tarball is the same layout and the same whitelist as the Release asset, but it is
+**not** the published artifact: releases are built from an approved tag and are never replaced in
+place. Docs commits on `main` after `v0.2.12` therefore differ from the copies inside the published
+`.tgz` — the tag stays the source of truth for what shipped. Two deliberately separate entry points:
 
-## 0.2.6: local-update discovery (refresh + default path) — retired by 0.2.11 (`410`)
-
-Until now the **Update (local)** panel made the user know and type an absolute
-host-side `.tgz` path. 0.2.6 adds one authenticated, **read-only** route so the
-panel can ask the Host what it can actually verify:
-
-```
-GET /api/dsh-model-usage/local-update/latest
--> 200 { "update": null }
--> 200 { "update": { "path": "…/artifacts/v0.2.7/local-dsh-model-usage-0.2.7.tgz",
-                     "spec": "file:…/v0.2.7/local-dsh-model-usage-0.2.7.tgz",
-                     "name": "@local/dsh-model-usage", "version": "0.2.7" } }
+```sh
+DSH_MODEL_USAGE_FIXTURE_ROOT=<dir> npm run check:history   # release history; needs external fixtures
 ```
 
-- **Refresh / check-latest, and the default path it fills.** The panel's explicit
-  **"Check the newest local build"** / 「检查最新本地版本」 button calls that
-  route, and the page's existing **Refresh** button now fires it too (in parallel
-  with the statistics request; there is no second refresh control). Opening the
-  panel checks once as well. When the Host reports an `update`, its `path`
-  becomes the panel's **default** value in the path field (labelled "The path was
-  filled from the newest local build; edit it whenever you like." /
-  「路径已按本机最新的包填好，你也可以自己改。」), with a separate
-  **Use the newest local path** / 「改用本机最新路径」 button for the case where
-  the user already typed something. A path the user typed is never overwritten,
-  and an existing preview is never reset. **Refresh re-reads the answer**: open
-  and refresh share a 5-second cooldown and only the explicit button bypasses it,
-  so there are no new timers and no polling; the automatic bucket/visibility
-  refreshes never re-check. A late answer loses to a path typed while it was in
-  flight.
-- **A latest check never installs anything by itself**, and it never previews:
-  `{ "update": null }` is a normal 200 (no newer verified archive) that fills
-  nothing and renders one muted panel line — "No local build is newer than the
-  running version: the rule is \"newer than what runs\", not \"the newest build
-  around\"." / 「本机没有比当前运行版本更新的包；规则是「比正在跑的版本更新」，
-  不是「最新的包」。」 — so the silence is not mistaken for a bug. That is also
-  what happens right after this 0.2.6 is installed: the check stays quiet until a
-  strictly newer archive is published under the artifact root. The retained flow
-  is unchanged: the prefilled default still needs an explicit **Check** (the
-  authenticated `POST /api/dsh-model-usage/local-update/preview`) and then
-  **Confirm update**, which alone calls the native
-  `pluginManager.installBundle` — once, with the previewed `spec` and expected
-  identity. The found-build hint is a passive `role="status"` polite span, and a
-  failed check shows only a small dashed hint in the page header that retries
-  when clicked (a real `<button type="button">`, so it keeps button semantics and
-  never becomes an alert); neither touches the statistics view state or its
-  `.dshmu-error` block, and vice versa.
-- **Host-authoritative and read-only.** The artifact root is resolved on the Host
-  (row config `localUpdateArtifactRoot` → env `DSH_MODEL_USAGE_ARTIFACT_ROOT` →
-  the derived workspace `artifacts` directory); no query parameter can point it
-  anywhere. An **explicit** root is the whole decision: if that value is
-  relative, missing, symlinked or not a directory, the check simply answers
-  `{ "update": null }` and never falls back to the environment variable or a
-  derived directory — a typo can narrow the scan, never redirect it. An archive is
-  reported only after the same checks the preview performs plus a SHA256 match
-  against that version's own `SHA256SUMS.txt`; candidates are tried newest-first
-  and a corrupt, foreign or unbound candidate is skipped, never offered. Same
-  fence as the other routes (bare 401/403), 405 + `Allow: GET` for other methods,
-  `Cache-Control: no-store` on success.
-  `localUpdateCheck: false` turns the feature off at the Host, which then answers
-  `{ "update": null }` without touching the filesystem.
-- **0.2.6 does change the host file** — unlike the layout-only 0.2.5, whose host
-  half was the packed 0.2.4 bytes. The change is additive: this one new route.
-  The statistics `summary` surface (including the optional `date=YYYY-MM-DD`
-  windows), the ledger, the preview route and the panel's other controls are
-  untouched, so a cached 0.2.5 page keeps working against a 0.2.6 host.
-- Verified offline only: `test/integration/b9-latest-local-update.test.mjs` (the
-  route answers both shapes, performs no write, and refuses other methods) and
-  the client harness checks (`npm run test:client`). No live page load, no
-  install, no restart.
+`check:history` is the only thing that reads the predecessor archives and their published SHA-256; an
+ordinary build, test or pack never does, and a missing fixture root fails with the exact paths listed
+rather than reporting a skip as a pass.
 
-## 0.2.5: centred page and vertical scrolling (retained)
+## FAQ
 
-0.2.6 keeps both of these page-layout guarantees exactly as 0.2.5 shipped them;
-the section below is the retained contract, restated for this release.
+**Why does the page show 0 for a window I know I used?**
+Counting starts when the plugin is enabled: calls made before that were never recorded, and no
+historical session is read to backfill them. `$DSH_HOME/model-usage/state.json` pins `enabledAt`
+exactly once, so disabling and re-enabling does **not** move the start point; each window begins at
+`max(enabledAt, periodStart)`. A window entirely before the enable day is legitimately empty.
 
-The host half of the 0.2.5 package was the packed 0.2.4 host file byte for byte.
-Only how the page sits inside the DSH main pane changed there:
+**Is a missing number a zero?**
+No. A request whose provider returned no usable usage still counts in `requests` and in
+`unknownRequests`, and contributes **no** tokens — nothing is padded to zero. “Not reported” and
+“no usage” are different rows in the same table.
 
-- **Centred full page.** The page root is a new `div.dshmu-shell` that fills the
-  pane (`flex:1 1 auto; width:100%`), and the content column `div.dshmu-page`
-  keeps `width:100%` with `max-width:960px; margin:0 auto`. 960px is the reading
-  measure DSH uses for its own pages in the same slot (Plugins, Automation
-  tasks), so the column is centred **in the main pane**, not in the viewport:
-  the sidebar and right panel take their share of the window first. In 0.2.4 the
-  column had a `max-width` but no auto margins, so in a column flex container it
-  stuck to the left edge and the page sat left on wide panels.
-- **Vertical scrolling.** `.dshmu-shell` is the page's only scroll container
-  (`min-height:0; overflow-y:auto; overflow-x:hidden; scrollbar-gutter:stable;
-  overscroll-behavior:contain`). Header, tabs, chart, table and footnote scroll
-  as one region, so the chart-footer history row and the last table row stay
-  reachable on a short window. In 0.2.4 the column sized itself to its content
-  with no scroller and the pane's `overflow:hidden` clipped the bottom away.
-- **Horizontal table scrolling preserved.** `.dshmu-scroll` still uses
-  `overflow-x:auto`, so a wide per-model table scrolls sideways in its own frame.
-  That wrapper gets no height of its own, so it always contains the full table
-  (`scrollHeight == clientHeight` in the headless harness) and remains the only
-  horizontal scroller; the shell stays the only element that scrolls vertically.
-- **Narrow panes measured on the pane.** `.dshmu-shell` declares
-  `container-type:inline-size; container-name:dshmu` and the compaction block is
-  `@container dshmu (max-width: 640px)`; the previous `@media (max-width: 640px)`
-  rule stays as a fallback for engines without container queries.
-- **Nothing else moved:** no new query parameter, no new label, no changed
-  control, no ledger write, no host change. `test/integration/b8-layout.test.mjs`
-  pins the shell/column contract, that exactly one element scrolls vertically,
-  and that the preserved controls stay inside the centred column.
+**Why doesn't it match my bill?**
+Tokens, not money. The page converts nothing and ships no price source. `uncachedInputTokens`,
+`cacheReadTokens`, `cacheWriteTokens` and `outputTokens` carry different rates, so align per item —
+then also the enable-time start point, the browser time zone and the calendar month/week/day cut,
+cache billing and any free tier, currency and tax. A gap is not evidence of a billing error.
 
-These facts come from the installed DSH 0.2.2-rc.3 sources:
-`dsh-client-ui-layout/src/client/AppFrame.module.css` (`.frame` 1–9,
-`.centerCol` 68–75, `.mainPanel` 77–83), `dsh-client-ui-renderer/src/client/scoped-slots.tsx`
-(`ANCHOR_STYLE` 1319, the `data-slot` anchor 1348) and `dsh-client-ui-schedule/src/client/TaskManagerPage.module.css`
-(`.pageScroll` 26–35, `.pageContent` 38–44).
+**Where does my data live, and how do I remove it?**
+`$DSH_HOME/model-usage/` (default `~/.dsh/model-usage/`): `usage.jsonl` (one row per call) and
+`state.json`. Never the profile directory, never a database, never a remote host. The plugin has no
+delete or reset button and this README has not tested one, so: back those two files up before you
+touch them, and remember that `state.json` also carries the enable marker.
 
-## 0.2.4: day/week history in the chart footer (retained)
+**Does it phone home?**
+No. The page reads only your own authenticated `/api/dsh-model-usage/*` routes; the local scans make
+no network request at all. The optional remote archive channel is **off by default** and is only
+reached by an explicit **Check**; with it off, no outbound request happens on load, on typing, on
+dialog open or on refresh. Saved source rows are browser `localStorage` state only, never the package
+directory or the profile, and no credential or query token is ever persisted in them.
 
-The day and week windows now navigate history from the existing trend-chart
-footer navigation row (not a second toolbar, not a separate page):
+**How do I report something usefully?**
+Open a [public issue](https://github.com/Kliog/dsh-model-usage/issues/new) with these read-only,
+offline, install-nothing commands and what you expected instead:
 
-- The 0.2.3 top history strip is **removed entirely**: no live/history badge,
-  no separate range readout, no "Today/current" button on the tab row.
-- **Previous / next** buttons sit in the chart footer row and step one natural
-  day (day window) or one natural week (week window) at a time. Previous is
-  disabled only when the target is entirely before the enable day/week; next is
-  disabled only when the view is live or the step would pass today, with the
-  last forward step returning to the live window. If no enable marker exists,
-  Previous stays enabled so an empty history window remains browsable.
-- The **date** field is the only history control and sits at the right end of
-  that same footer row. It accepts `YYYY-MM-DD`, selects the day or the week
-  containing that date in the browser's IANA time zone, clamps a future date
-  to today, and picking today or clearing the field returns to the live
-  window.
-- Week windows are always **Monday–Sunday**: a Sunday date belongs to the week
-  that started on the preceding Monday. The request sends the anchor `date`,
-  not a computed epoch range.
-- The table and the chart are one query with the same `date` anchor and time
-  zone. The table always aggregates that whole selected window; the chart
-  shows exactly the same window's buckets. A finished window is returned
-  whole; a window that contains "now" stops at the request reference instant
-  and is flagged `clipped`, so no future bucket is ever rendered.
-- True chart pagination is a separate inline control and appears only when the
-  day/week window has more than one 24-bucket page (for example a 25-hour DST
-  day); a normal day or week shows no pager node. total/month keep the 0.2.3
-  pagination row. All labels come from the locale dictionaries, never raw
-  translation keys. 0.2.5 keeps this row exactly where 0.2.4 put it; it is now
-  reachable by scrolling instead of being clipped, and 0.2.6 leaves the row and
-  its pagination rule untouched.
-
-Wire contract (additive to 0.2.2, unchanged from 0.2.3):
-
-```
-GET /api/dsh-model-usage/summary?period=day|week&tz=<IANA>
-    [&date=YYYY-MM-DD][&at=<ISO instant>][&chart=1]
+```sh
+node --version && npm --version && dsh --version
+test -d "${DSH_HOME:-$HOME/.dsh}/model-usage" && echo "data dir present" || echo "data dir absent"
 ```
 
-- `date` is optional and allowed only with `period=day|week`; malformed,
-  impossible (`2026-02-30`), future, or day/week-less dates are `400` before
-  the ledger is read.
-- With `date`, the 200 body additionally carries:
-  `{ date, windowStart, windowEnd, clipped }`. `windowStart`/`windowEnd` are
-  the half-open civil bounds in UTC ISO form; `clipped` is true when the
-  window contains the reference instant.
-- `day` covers that local day (hour buckets), `week` covers that local
-  Monday 00:00 through the next Monday 00:00 (day buckets). A 23/25-hour DST
-  day keeps its 23/25 real hour buckets.
-- A dated request only changes the window anchor; the chart keeps the
-  standard 24-point pagination: `pageSize` is always 24, `pageCount` is
-  `ceil(real buckets / 24)`, an omitted `page` returns the latest page, and an
-  out-of-range page clamps. A 25-hour DST day therefore spans two pages
-  (24 + 1), exactly like the live day; a normal day is 24 buckets/1 page and a
-  completed week is 7 buckets/1 page, where no chart pager is rendered. The
-  table always aggregates the whole window and is independent of the chart
-  page.
-- Omitting `date` is byte-compatible with 0.2.2 for the same request: the
-  current day/week live view and the same fields.
+Please **do not** paste raw `usage.jsonl` / `state.json`, config or `package.json` dumps, HAR or
+DevTools exports, session transcripts, real usernames, home directories or absolute host paths.
+Vulnerability details do not belong in a public issue either: file one with no technical content and
+ask for a private channel — this repository publishes no `SECURITY.md` and has not verified that
+GitHub private vulnerability reporting is switched on, so no private inbox is being claimed here.
 
-## 0.2.2: Update (local), retained
+## The statistics surface (retained since 0.2.4 / 0.2.5)
 
-The **Update (local)** / **更新（本地）** button on the statistics page lets the
-user supply an **absolute host-side path** to a local `.tgz` of
-`@local/dsh-model-usage` (no browser upload, no multipart). The page calls the
-authenticated `POST /api/dsh-model-usage/local-update/preview` with
-`{ path }`; the Host returns `{ spec, name, version }`, the user confirms
-explicitly, and the client calls the native:
+- **Windows** are calendar windows in the browser's IANA time zone: month = natural month, week =
+  **Monday**–Sunday, day = natural day, **total** = everything since the plugin was enabled.
+- **0.2.8 grain** — `GET /api/dsh-model-usage/summary?period=total&granularity=month|week|day` picks
+  the total chart's buckets: `month` (default, the 0.2.7 behaviour), `week` (7-day **Monday**-Sunday
+  civil week) or `day`. Grain is held in page memory only: no `localStorage`, no URL, no ledger write.
+  An unknown token, or a grain paired with `period=day|week|month`, is `400` from parameter validation
+  **before the ledger is read**; **omitting `granularity` reproduces the 0.2.7 total response
+  byte-for-byte**, key order included.
+- **0.2.8 month segments** — the month window charts `timeline.unit: 'month-segment'`: fixed openings
+  at days **1-7, 8-14, 15-21, 22 to month-end**, the fourth segment length-driven (28–31 days) so a
+  month is never a fifth bucket. Bounds are half-open civil ranges ending at the next month's first
+  local midnight, so **no day is counted in two neighbouring buckets and there is no overlap at the
+  chart's end day**.
+- **Paging is 24 buckets per page at every grain** — `pageSize` stays 24, `pageCount = ceil(buckets / 24)`,
+  an omitted `page` returns the newest page, an out-of-range page clamps. The table below the chart
+  always aggregates the **whole period** regardless of grain or chart page, so bucket sums equal the
+  table totals for the same request.
+- **0.2.4 history row** — previous / next step one natural day or one whole week; the `date` field is
+  the only other history control and sits at the right end of that same footer row; a Sunday belongs
+  to the week opened by the preceding Monday. Chart pagination stays a separate inline control and is
+  rendered only when the window really has more than 24-bucket page (a 25-hour DST day is 24 + 1).
+- **0.2.5 layout** — `div.dshmu-shell` fills the main pane and is the only vertical scroller, so the
+  footer history row and the last table row stay reachable by scrolling; `div.dshmu-page` is centred
+  (`max-width:960px; margin:0 auto`) in the pane, not the viewport; `.dshmu-scroll` keeps horizontal
+  table scrolling; narrow panes compact via `@container dshmu (max-width: 640px)` with the old
+  `@media` rule as fallback.
+- **0.2.1 interaction** — hover or focus highlights a point and reveals the grouped exact value
+  (`1,234,567`); clicking pins it, clicking empty space or pressing **Esc** unpins; oversized
+  transparent hit areas keep small dots clickable. Pinning is presentation-only.
 
-```js
-pluginManager.installBundle(spec, {
-  enabled: true,
-  requestId,
-  expected: { name, version },
-})
-```
+## The update dialog (0.2.6 → 0.2.11, in one package)
 
-Only the official `RemoteResult<ChangeResult>` decides success. The usage
-ledger must survive the package replacement unchanged. Neither 0.2.4 nor 0.2.5
-changes anything in this flow; it is retained as-is (the preview route and its
-handler are the same bytes). 0.2.6 keeps this preview + explicit-confirmation
-flow byte-for-byte too, and only *adds* the read-only discovery route above, so
-"the panel suggested a path" is still several deliberate clicks away from an
-install.
+All of this is **the same package and the same bundle row** (`@local/dsh-model-usage` /
+`dsh-model-usage`), replacing 0.2.10, which replaced 0.2.9 … 0.2.0 and 0.1.0.
 
-Boundaries and non-promises (unchanged):
+| Version | What moved | Still true |
+|---|---|---|
+| **0.2.12** | packaging release only: the host and client are the 0.2.11 contract. It exists so this public tree has its own artifact, download page and CI. `0.2.11` was built in a private tree, was never published and is deliberately skipped — never rebuilt, republished or replaced. | — |
+| **0.2.11** | **not client-only.** One footer **Check**, beside the source button, and every source explicit. `versions` requires `dir`: no parameter is `400 dir-required` before any filesystem access, a disallowed directory is `403 dir-not-allowed` before any `stat`. New **non-scanning** `local-update/metadata`; `local-update/latest` — the old “check latest” / 检查最新本地版本 channel — is **retired** to `410` for every method and removed from the client source. | The dialog opens **empty** with **no default path** and the single Check **disabled**; no auto-run on open, refresh or a storage event; three explicit kinds `dir` / `archive` / `remote`; `metadata`'s `allowedRoots` appear only as an `添加此目录` suggest-add button, never auto-added. |
+| **0.2.10** | client-only. The folded address area became a separate **source-manager modal**: one persistent row per saved address, each row carrying **its own delete at its right end**, above one compact field plus Add. Install and rollback became their own **sub-dialogs**; the version list stays mounted and keeps its scroll position while a sub-dialog is open. | Rows live in the bounded key `dshmu.update.sources.v1` (≤20, re-validated on read, credentials / `?query` / `#fragment` refused and never persisted); adding, opening and deleting perform no network request. |
+| **0.2.9** | one **single address input**, classified by string shape only, plus **remote off by default**, enforced on the Host (`503 remote-disabled` before the body is read). Retired by 0.2.10's rows; the classification rule survived. | Remote wants a direct archive link; a `github.com` URL must be the exact `/owner/repo/releases/download/<tag>/<asset>.tgz` shape or it is `unsupported-form`, never guessed. |
+| **0.2.7** | **Update (local)** became a real modal listing every validated local archive, newest first, labelled *Newer* / *Current* / *Older*. | Status is computed from SemVer in the client, never trusted from a file name; an *Older* row is **never a live install** — it only points at the official remove → install rollback; opening the list installs nothing. |
+| **0.2.6** | added the read-only `local-update/latest` discovery route, the **Refresh** hook and the default path it filled. | A check never installed and never previewed by itself. **Retired in 0.2.11** — listed here as history. |
+| **0.2.2** | **Update (local)**: an absolute host-side `.tgz` path → `POST /api/dsh-model-usage/local-update/preview` → explicit native confirmation → one `installBundle` call. | Byte-for-byte retained through 0.2.12, including the refusal of anything not strictly newer and `already-installed` for the same path. |
 
-- preview is an authenticated POST only; the GUI auth/Host-Origin fence is
-  never lifted;
-- the archive must be strictly newer than the running version, and a same-path
-  spec is pre-refused by the native installer as `already-installed` (use a
-  new/versioned `.tgz` path; no custom remove/install workaround);
-- do not optimistically show success, promise atomic rollback, or promise
-  immediate HMR — `expected` is checked after the package-manager run and
-  restoration is best-effort;
-- preview→install has a file-swap TOCTOU window and binds no archive hash.
+**Remote channel, and its bounds** (`remoteUpdateEnabled`, off by default): `POST
+/api/dsh-model-usage/remote-update/preview` behind `remoteUpdateAllowedHosts` (default `github.com` +
+`objects.githubusercontent.com`, exact hostnames, no wildcard, a configured list *replaces* the
+defaults), `remoteUpdateMaxBytes` 16 MiB, `remoteUpdateTimeoutMs` 15 000 ms, at most 3 redirects each
+revalidated, a configured proxy is refused rather than bypassed, and optional `remoteUpdatePins`
+mapping a version to a SHA256 — a pin is a **comparison digest**, not a signature and not an
+authenticity guarantee. Verified bytes are staged under `$DSH_HOME/model-usage/remote` (mode 700);
+nothing is extracted or executed, and the preview installs nothing: only your confirmation hands the
+staged `spec` to the official `pluginManager.installBundle`. The read-only
+`GET /api/dsh-model-usage/remote-update/status` exists on the Host but the client never calls or polls it.
 
-See [docs/LOCAL-UPDATE.md](docs/LOCAL-UPDATE.md) for the exact status codes,
-result mapping, and test evidence.
-
-## Upgrading from 0.2.7 / 0.2.6 / 0.2.5 / 0.2.4 / 0.2.3 / 0.2.2 / 0.2.1 / 0.2.0 / 0.1 (same package)
-
-0.2.8 is an **in-place upgrade of the same package**, not a sibling plugin:
-
-- Package name stays `@local/dsh-model-usage`; bundle row id stays
-  `dsh-model-usage`; the sidebar entry, order, and page key are unchanged.
-- It replaces 0.2.7, which replaced 0.2.6, 0.2.5, 0.2.4, 0.2.3, 0.2.2, 0.2.1,
-  0.2.0, and 0.1.0.
-  **Never enable two versions at the same time** — two active copies would
-  double-count calls and register the same route twice. This includes never
-  keeping 0.2.7 and 0.2.8 enabled together.
-- The ledger path and format are unchanged
-  (`$DSH_HOME/model-usage/usage.jsonl`, `state.json`). Existing rows,
-  including unknown-usage rows, and the original `enabledAt` carry over.
-  Nothing is migrated or reset.
-- Requests without `date` keep the original 0.2.2 response shape and behavior.
-  0.2.6 adds one route and changes no statistics handler, so a cached 0.2.5 page
-  keeps working against a 0.2.6 host during the transition; only the *new*
-  panel's check-latest control needs the 0.2.6 host (it degrades to a check
-  error on an older host, never a broken page). 0.2.8 does change the statistics
-  host handler, but only the chart buckets: `timeline.unit` gains `week` and
-  `month-segment`, the month window's chart switches to the four segments, and
-  `period=total` accepts the optional `granularity`. `totals`, `rows`, the table,
-  the paging rule and the ledger are the same computation, and a request with no
-  `granularity` returns the 0.2.7 total body byte-for-byte, so a cached 0.2.7 page
-  still renders against a 0.2.8 host.
-- The discovery route reads the release artifacts directory and installs
-  nothing: upgrading does not move, rename, rewrite or delete any archive. The
-  published 0.1.0 … 0.2.10 tarballs stay byte-for-byte identical; their digests are
-  verified by the separate, explicitly invoked `npm run check:history` (never by the
-  ordinary build or pack — see [docs/HISTORY.md](docs/HISTORY.md)).
-
-See [docs/UPGRADE.md](docs/UPGRADE.md) for the safe replacement order.
-
-## What the statistics page shows
-
-- **Hover:** the point under the pointer is highlighted, and a tooltip shows the
-  exact value with grouped thousands (`1,234,567`); the compact K/M/B/T label
-  remains the in-chart text.
-- **Click to pin:** clicking a point pins it, so the tooltip/highlight survives
-  moving the pointer away. Clicking the same point again unpins it; clicking
-  empty chart space also clears the pin.
-- **Esc:** pressing Escape clears the pinned point (the key is handled only
-  while the chart has a pinned selection).
-- **Large transparent hit areas:** each point gets an invisible, oversized hit
-  target, so small dots stay easy to click without changing the visible marker
-  or line.
-- Pinning is presentation-only: it never changes captured counts or the
-  selected period/window.
-- The table always aggregates the whole selected window; the chart pages
-  through 24 buckets at a time, latest page by default, for both live and
-  dated windows. The table is never limited to the current chart page.
-
-## What this repository is
-
-This is the **public source tree** of the plugin: host and client sources, their unit
-tests, the integration suite, the build/pack/check scripts, the language files, the docs and
-the icon. It is a source release and it is **not installed** anywhere by itself: nothing here
-is installed into a real DSH profile, no real web profile is modified, no service is started or stopped, no
-second server is launched, and no live DSH page or user browser profile is attached. To
-install the plugin you build a package from this tree and install that package through the
-official DSH plugin path (see below) — and installing is a decision you make on your own
-machine, never something a script here does.
-
-Every generated file is repo-local and git-ignored:
-
-```
-dist/                       built by `npm run build` (host copy + wrapped client bundle)
-artifacts/v0.2.12/          built by `npm run pack:local` (tarball + SHA256SUMS.txt)
-.cache/assembly/            npm cache, temp trees and the isolated probes
-```
-
-Nothing outside this repository is an input to a build, a test or a pack: no neighbouring
-checkout, no parent directory, no absolute machine path. If a pack is produced here it is a
-rehearsal of the `files` whitelist. **No release artifact has been published yet:** 0.2.11
-was built in the maintainer's private tree and is not a published release, and an artifact that
-*is* published is never silently replaced or rebuilt under its own version number — a changed
-package always ships as a new version, from a new tag.
-
-The earlier releases (0.1.0 and 0.2.0 … 0.2.10) are external, read-only fixtures with
-published checksums. They are consulted by one explicitly invoked entry point that needs an
-external fixture root — `npm run check:history -- --fixtures <dir>` — never by the ordinary
-build or test run; see [docs/HISTORY.md](docs/HISTORY.md). Where an integration test compares
-against an older release it reports an explicit skip with that reason when the fixtures are
-not supplied, so a check that never ran is never reported as a pass.
-
-## The preview path boundary (this public source tree)
-
-`POST /api/dsh-model-usage/local-update/preview` still takes `{ "path": … }`, still runs
-behind the same authenticated fence and still applies the same archive identity rules
-(same package, valid SemVer, declares a bundle patch, strictly newer than what runs). What
-is narrower here is **which path it will open at all**:
+**The preview path boundary (this public source tree).** `POST /api/dsh-model-usage/local-update/preview`
+still takes `{ "path": … }` behind the same authentication fence with the same archive identity rules.
+What is narrower is which path it will open at all:
 
 | the archive must be … | otherwise |
 |---|---|
-| inside one of the host's own allowed artifact roots (row setting `localUpdateArtifactRoot` → `DSH_MODEL_USAGE_ARTIFACT_ROOT` → the derived workspace `artifacts` directory) | `403 path-not-allowed` |
+| inside a host-configured artifact root (`localUpdateArtifactRoot` → `DSH_MODEL_USAGE_ARTIFACT_ROOT` → the derived workspace `artifacts` directory) | `403 path-not-allowed` |
 | exactly `<root>/v<semver>/local-dsh-model-usage-<same semver>.tgz` | `403 path-not-allowed` |
-| covered by that version directory's `SHA256SUMS.txt`, whose recorded SHA-256 still matches the bytes | `422 sums-missing` / `422 digest-mismatch` |
+| covered by that version directory's own `SHA256SUMS.txt`, whose recorded SHA-256 still matches the bytes | `422 sums-missing` / `422 digest-mismatch` |
 
-The route therefore accepts only what `GET …/local-update/versions?dir=` could have listed —
-it is no longer a generic "open this host path" primitive. A `400`/`403`/`404` refusal costs
-no archive read and no directory listing: that part is path arithmetic plus at most two
-`lstat` calls on the directories the path itself names. The two `422` answers are different
-and are reported as such: `sums-missing` and `digest-mismatch` are reached only after the
-archive bytes have been read, because comparing a recorded SHA-256 means hashing the file.
-Because that layout names the archive `.tgz`, a local `.tar.gz` spelling has never been
-previewable here, and the page no longer accepts it as a row at all (it is refused and counted
-like any other invalid shape); a remote `https` archive link still accepts both spellings.
-Nothing else moved — the statistics routes, the versions
-scan and its answer shape, the `metadata` route, the remote preview routes with their staging,
-bounds and pins, the explicit native confirmation step and the official
-remove-then-install rollback are the same, and no new route, module import or outbound request
-path appears. See [docs/DETAIL.md](docs/DETAIL.md#the-preview-boundary-an-allowed-root-a-version-directory-a-published-digest).
+`400` / `403` / `404` are answered by path arithmetic plus at most two `lstat` calls; the two `422`
+answers are the opposite case and are reported as such — reaching them means the archive bytes were
+read, because comparing a recorded SHA-256 means **hashing** the file. Because that layout names the
+archive `.tgz`, no local spelling variant is previewable here, and the page no longer accepts one as a
+row at all. Nothing else moved: the statistics routes, the versions scan, the `metadata` route, the
+remote preview routes with their staging, bounds and pins, the explicit native confirmation and the
+official remove-then-install rollback are the same, with no new route, module import or outbound path.
+See [docs/DETAIL.md](docs/DETAIL.md#the-preview-boundary-an-allowed-root-a-version-directory-a-published-digest).
+
+## HTTP surface
+
+```
+GET  /api/dsh-model-usage/summary?period=total|month|week|day&tz=<IANA>
+GET  /api/dsh-model-usage/summary?period=…&tz=…&chart=1[&page=N][&granularity=month|week|day]
+GET  /api/dsh-model-usage/summary?period=day|week&tz=…&date=YYYY-MM-DD[&chart=1]
+POST /api/dsh-model-usage/local-update/preview     { "path": … }   -> { spec, name, version }
+GET  /api/dsh-model-usage/local-update/versions?dir=<rooted dir>   -> { source, currentVersion, latest, versions, truncated }
+GET  /api/dsh-model-usage/local-update/metadata                   -> non-scanning; the `versions` route requires `dir`
+GET  /api/dsh-model-usage/local-update/latest                     -> 410 retired (0.2.6–0.2.10 history)
+POST /api/dsh-model-usage/remote-update/preview                   -> staged file: spec, off by default
+GET  /api/dsh-model-usage/remote-update/status                    -> read-only, never polled by the client
+```
+
+Without `date` and without `chart` the summary body is `{ period, tz, enabledAt, generatedAt, totals,
+rows }` — the same shape as 0.1; with `date` it adds `{ date, windowStart, windowEnd, clipped }`;
+`chart=1` adds `timeline` with `unit`, `page`, `pageCount`, `pageSize: 24` and `points`. Every route
+sits behind the Web login and the Host/Origin fence: a rejected request is a bare 401/403 with an
+empty body, other methods get 405, invalid `period` / `tz` / `date` / `at` / `granularity` get 400 —
+all before any ledger read. Errors elsewhere are `{ error, message }` with 400/403/404/405/413/415/
+422/500. Full status tables: [docs/LOCAL-UPDATE.md](docs/LOCAL-UPDATE.md).
 
 ## Scope and privacy
 
-- Counting starts when the plugin is enabled: only model calls that happen
-  after activation are counted. No historical sessions are read.
-- Captured data is limited to usage metadata: timestamp, provider, model id,
-  and token counters. No conversation content, prompts, or credentials are
-  stored, and no session identifiers are kept.
-- **Tokens, not money.** Nothing here is priced: the page counts tokens and never converts them
-  to a currency, and it ships no price source. `uncachedInputTokens`, `cacheReadTokens`,
-  `cacheWriteTokens` and `outputTokens` are billed at different rates, so comparing against an
-  invoice means aligning those four separately — and then also the start point above (nothing
-  before activation is recorded), the browser time zone and the calendar month/week/day cut,
-  cache billing and any free tier, and currency or tax. A gap between this page and a bill is
-  not evidence of a billing error.
-- Data is stored locally under the dsh home directory
-  (`~/.dsh/model-usage/` by default, or `$DSH_HOME/model-usage/`), never in
-  the profile directory and never sent anywhere except the page that asks.
-- History navigation only changes the queried calendar window; it never
-  rewrites, backfills, or deletes the ledger.
-- The local update reads an absolute host-side local file; it must not upload
-  the archive, fetch it from the network, or add a runtime dependency. The
-  0.2.6 discovery route goes the other way: the Host lists only archives already
-  published under its own artifact root, never a path supplied by the browser,
-  and it never installs or writes anything while doing so. 0.2.9's remote preview
-  is a separate, **off-by-default** facility: even when enabled it performs only
-  the bounded, allow-listed HTTPS fetch described above, only after an explicit
-  Check, and still installs nothing without confirmation. 0.2.10 keeps that rule
-  whole and adds one more: the saved address rows are browser `localStorage`
-  state only — never the package directory, the profile, the ledger or
-  `$DSH_HOME` — no credential or query token is ever persisted in them, and
-  adding, opening or deleting a row sends no request at all.
+- Counting starts at enable: only calls made after activation are recorded, and no historical session
+  is read. Captured fields are usage metadata — timestamp, provider, model id, token counters. No
+  prompts, no conversation content, no credentials, no session identifiers.
+- Data stays local under `$DSH_HOME/model-usage/` (`usage.jsonl`, `state.json`), never in the profile
+  directory, and is read only by the page that asks for it. History navigation only changes the
+  queried window: it never rewrites, backfills or deletes the ledger.
+- The local update reads an absolute host-side file; it does not upload it, fetch it, or add a runtime
+  dependency. The discovery routes list only archives already published under the Host's own root and
+  never accept a path pointing anywhere else.
+- Requests that fail the fence are rejected before any data is read; nothing in this repository
+  installs, enables, disables, restarts or replaces a running service.
 
-## The statistics page
+## Upgrade / rollback
 
-The page lives in the main column next to Plugins and Tasks (sidebar order 20),
-centred in that column and scrollable top to bottom (0.2.5), and shows, per
-window:
+Same package, same row, same ledger path and format — existing rows (including the unknown-usage ones)
+and the original `enabledAt` carry over; nothing is migrated or reset. The published 0.1.0 … 0.2.12
+tarballs stay byte-for-byte identical: an upgrade never moves, renames, rewrites or deletes an archive.
+Official order is **remove, then install**; rollback is the same path with the previous tarball, and a
+restart is required before the new code composes. See [docs/UPGRADE.md](docs/UPGRADE.md).
 
-- `requests` / `unknownRequests` — counted model calls, and calls whose
-  provider usage was missing, so nothing is padded to zero.
-- Token totals: `uncachedInputTokens`, `cacheReadTokens`,
-  `cacheWriteTokens`, `outputTokens`, `totalTokens`.
-- Per provider/model rows with the same counters, plus a trend chart with one
-  line per model. The table always aggregates the whole selected period.
-- Compact token counts using K/M/B/T with at most two decimals; hovering a
-  value or a chart point reveals the exact grouped integer (`1,234,567`).
+## Repository, CI, and what is verified
 
-Windows are calendar windows in the browser's IANA time zone (month = calendar
-month, week = Monday–Sunday ISO week, day = calendar day); **total** covers
-everything since the plugin was enabled. Day and week can additionally be
-anchored to a past `date=YYYY-MM-DD`, with previous/next navigation in the
-chart footer; that row scrolls with the page and is never cut off.
+Generated output is repo-local and git-ignored (`dist/`, `artifacts/v0.2.12/`, `.cache/assembly/`), and
+nothing outside the repository is an input to a build, test or pack: no neighbouring checkout, no parent
+directory, no absolute machine path. The first-screen demo image is repo-only by the same rule: `assets/`
+is not in `files`, so a rebuilt tarball ships these READMEs with that one picture unresolved, and the
+published `v0.2.12` archive contains no image at all. Moving it inside the package would mean editing both
+post-pack whitelists — a packaging change, therefore a new version and a new tag, never a replaced asset.
 
-## HTTP interface
-
-```
-GET /api/dsh-model-usage/summary?period=total|month|week|day&tz=<IANA>
-GET /api/dsh-model-usage/summary?period=…&tz=…&chart=1[&page=N]
-GET /api/dsh-model-usage/summary?period=day|week&tz=…&date=YYYY-MM-DD[&chart=1]
-```
-
-Without `date` and without `chart` (or with `chart=0`) the response is
-`{ period, tz, enabledAt, generatedAt, totals, rows }` — the same shape as 0.1.
-With `date` it additionally contains
-`{ date, windowStart, windowEnd, clipped }`. Without `date`, `chart=1` adds
-`timeline`:
-
-```json
-{ "unit": "day", "page": 2, "pageCount": 3, "pageSize": 24,
-  "points": [{ "start": "…", "values": [
-    { "provider": "deepseek", "model": "deepseek-chat",
-      "totalTokens": 1234, "requests": 5, "unknownRequests": 0 } ] }] }
-```
-
-Omitting `page` returns the latest page; an out-of-range page clamps to the
-latest page. The same 24-point pagination applies with `date`; the date only
-changes the window, not the page size. Requests that fail the GUI's
-Host/Origin fence or browser authentication are
-rejected (403/401) before any data is read; other methods get 405; unknown
-period, time zone, date, or instant values get 400.
-
-Local update — discovery (new in 0.2.6) and preview (0.2.2, retained):
-
-```
-GET  /api/dsh-model-usage/local-update/latest
--> 200 { "update": null }
--> 200 { "update": { "path", "spec", "name", "version" } }   Cache-Control: no-store
-
-POST /api/dsh-model-usage/local-update/preview
-Content-Type: application/json
-{ "path": "<absolute host-side path to a .tgz in the strict layout>" }
--> 200 { spec, name, version }
-```
-
-The latest route takes no query parameter and no body, is GET only (other
-methods get 405 with `Allow: GET`), and is authenticated by the same fence: a
-rejected request is a bare 401/403 with an empty body. It answers
-`{ "update": null }` — not 404 — when there is no newer verified archive, and it
-writes nothing. Preview is POST only, authenticated by the same fence, body
-≤ 4096 B. The Host never extracts, installs, or runs pnpm during preview. Errors
-are `{ error, message }` with 400/403/404/405/413/415/422/500 (and empty 401/403 from
-the fence). See [docs/LOCAL-UPDATE.md](docs/LOCAL-UPDATE.md).
-
-## Compatibility
-
-0.2.6 declares `engines.dsh: ">=0.2.2-0 <0.3.0"`. DSH validates that range at
-install and at startup; the `-0` bound is what lets the installed
-`0.2.2-rc.x` prereleases satisfy it (semver orders a prerelease *below* its
-release, so a plain `>=0.2.2` would refuse them). `npm run offline-check` and
-`npm run install-check` both prove the range against the real `dsh --version`
-before anything is composed. The statistics host/HTTP surface, the ledger and the
-local-update preview route are unchanged from 0.2.5; 0.2.6 only adds the read-only
-latest route, and — like 0.2.5 — declares no Config, so the patch row carries no
-`config:` key.
-
-## Continuous integration
-
-`.github/workflows/ci.yml` runs on every push and pull request, and again on a `v*` tag:
-clean checkout → `npm run check:base` → `npm run build` → `npm run test:all` →
-`npm run pack:local` → the post-pack `npm test` pass (tarball whitelist, checksum sidecar,
-no stray archives) → `sha256sum -c` in a different directory → the locale `meta.detail`
-declarations resolved against the files actually inside the package → provenance.
-
-**Triggers are graded.** A pull request — including one from a fork — a branch push and a manual
-`workflow_dispatch` **validate only and upload nothing**; storing the package as a workflow
-artifact (`dsh-model-usage-<version>-tag-build`) happens **only** on the push of a `v*` tag whose
-name equals the manifest version, as the final step, after every gate above has passed.
-`scripts/ci-gate.mjs` re-derives that decision on each run: it reads the upload step's own
-condition, evaluates it over a trigger matrix, and rejects the run if the condition is widened, if
-an action stops being pinned to a full commit SHA, or if anything asks for a scope beyond
-`contents: read`. A tag build also refuses when the tag, the manifest version, the artifact
-directory and the tarball name disagree. CI holds **no secrets**, never publishes a Release, never
-installs into a profile and never runs the optional DSH probes; the release history
-(`npm run check:history`) needs the private predecessor fixtures and is therefore **unverified in
-CI**, reported as such rather than skipped as a pass. A missing YAML parser is reported as
-`SKIPPED`, distinct from a parse error, which fails the run.
-
-## Building and testing
-
-### Requirements
-
-- **Node.js 22.18 or newer** (24 is what this tree is developed against). The build strips
-  the erasable TypeScript types of `src/client/index.ts` with the built-in
-  `node:module` `stripTypeScriptTypes()` — there is no transpiler, bundler or install step.
-- **npm** (for `npm pack` / `npm test`) and a **`tar`** that can list and extract gzipped
-  tarballs. No other tool is required, and `npm install` is never needed to build, test or
-  pack: the host imports only `node:` built-ins and the client factory requires only `react`,
-  which the DSH Web runtime provides.
-- A running **DeepSeek Harness** installation is only needed for the two optional
-  DSH-specific probes and, of course, to actually use the plugin.
-
-Run everything from this directory:
-
-```
-npm run check:base     # static metadata / docs / isolation / public-tree check (no sources needed)
-npm run build          # validate sources, assemble dist/, wrap the client bundle
-npm run test:host      # host unit tests (synthetic fixtures, temporary directories)
-npm run test:client    # isolated client harness (DOM stubs, no browser)
-npm test               # integration tests against dist/ (node --test test/integration/)
-npm run test:all       # host + client + integration
-npm run pack:local     # build + npm pack into ./artifacts/v0.2.12/ + SHA256SUMS.txt
-```
-
-Four entry points are deliberately **not** part of build/test/pack:
-
-```
-DSH_MODEL_USAGE_FIXTURE_ROOT=<dir> npm run check:history   # release history, needs external fixtures
-npm run test:history                                       # the same check as a test file
-npm run check:dsh                                          # optional DSH-runtime probe
-npm run install-check                                      # optional DSH profile composition probe
-```
-
-- `check:history` verifies the published SHA-256 of every predecessor release archive and the
-  host capability delta against the archived 0.2.10 host. The fixture root is **required**:
-  with none, or with a missing archive, it fails and lists the exact paths — see
-  [docs/HISTORY.md](docs/HISTORY.md). Release history that was not checked must be reported
-  as unverified, never as a pass.
-- `check:dsh` and `install-check` need a `dsh` CLI on `PATH` and a DSH installation
-  (`DSH_INSTALL_DIR`, default `/usr/lib/node_modules/@deepseek-ai/dsh`). Without them they
-  print `SKIPPED (<reason>)`, which means "DSH display metadata and profile composition are
-  unverified here". Pass `--require-dsh` to turn such a skip into a failure. Both redirect
-  `DSH_HOME`/`TMPDIR` under `./.cache/assembly/`, bootstrap a throwaway profile, and never
-  touch a real profile or start a server.
-
-All caches, temporary DSH homes, unpack directories and `TMPDIR` output stay inside
-`./.cache/assembly/`; `dist/` and `./artifacts/v0.2.12/` are the only other outputs, and both
-are git-ignored.
+`.github/workflows/ci.yml` runs on every push and pull request, and again on a `v*` tag: clean checkout
+→ `check:base` → `build` → `test:all` → `pack:local` → a second `npm test` graded on its skips →
+`sha256sum -c` from a different directory → the locale `meta.detail` declarations resolved against the
+files actually inside the package → provenance. Triggers are graded: a PR (including a fork's), a branch
+push and `workflow_dispatch` **validate only and upload nothing**; an artifact is stored only by the
+push of a `v*` tag whose name equals the manifest version, as the last step. `scripts/ci-gate.mjs`
+re-derives that decision on every run and fails if the upload condition is widened, an action stops
+being pinned to a full commit SHA, or anything asks for more than `permissions: contents: read`. CI
+holds **no secrets**, never publishes a Release, and never installs into a profile.
 
 ### What is verified, and what is not
 
-`npm run build` + `npm run test:all` verify the sources, the assembled `dist/`, the route
-behaviour and the dialogs' DOM contract, all offline. They do not verify rendered pixels in a
-real browser, a real install into a real profile, or a service restart; say so explicitly when
-reporting results.
+`npm run build` + `npm run test:all` verify the sources, the assembled `dist/`, route behaviour and
+the dialogs' DOM contract — offline, on synthetic fixtures. They do **not** verify rendered pixels in a
+real browser, a real install into a real profile, or a service restart; and this repository declares
+`private: true` with no npm publish and no marketplace listing, so no one has observed the in-app
+detail page in either UI language.
 
-The **pack whitelist is a post-pack check**, not one of the above: `npm run pack:local` runs
-`npm pack`, then verifies the tarball listing against the `files` whitelist before writing its
-`SHA256SUMS.txt`, and the three `b4` tarball assertions (whitelist, checksum sidecar, no stray
-archives) only run once `artifacts/v0.2.12/` exists. On a fresh clone they report an explicit
-SKIP, so re-run `npm test` after `npm run pack:local` and report the two runs separately — a
-pack check that never ran is unverified, not passed.
+**The tarball whitelist is a post-pack check**, not one of the two commands above: `npm run pack:local`
+runs `npm pack`, verifies the archive listing against the `files` whitelist, and only then writes
+`SHA256SUMS.txt`; the three `b4` archive assertions run only once `artifacts/v0.2.12/` exists. On a
+fresh clone they report an explicit SKIP, so re-run `npm test` after `npm run pack:local` and report the
+two runs separately — a pack check that never ran is unverified, not passed. Skipped-by-design counts
+(`check:history`, `check:dsh`, `install-check`) are reported as skips with a reason, never folded into a
+pass. Release history in particular is **unverified in CI**: the predecessor fixtures are private.
 
-Installing into a real profile is a separate, deliberate step on your machine: build the
-tarball with `npm run pack:local`, check its `SHA256SUMS.txt`, and install it through the
-official DSH path — **Plugins → Add plugin** (tarball / local path), or
-`dsh plugin --profile <name> add <path-to-tarball>`. An upgrade is **remove the old version
-first, then add the new tarball**; installing over an already-selected bundle fails with
-`already-installed`. Rollback is the same official path with the previous tarball. Nothing in
-this repository installs, enables, disables, restarts or replaces a running service; see
-[docs/UPGRADE.md](docs/UPGRADE.md).
+## Docs map
+
+| Document | Read it for |
+|---|---|
+| [docs/DETAIL.md](docs/DETAIL.md) | the full surface: routes, status codes, dialog DOM, trust gates (this is also what DSH shows in-app) |
+| [docs/LOCAL-UPDATE.md](docs/LOCAL-UPDATE.md) | the local-update flow, refusal codes and test evidence |
+| [docs/UPGRADE.md](docs/UPGRADE.md) | safe replacement order for every version this one replaces |
+| [docs/HISTORY.md](docs/HISTORY.md) | published digests of 0.1.0 … 0.2.10 and how `check:history` uses them |
+| [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) | third-party / runtime obligations, two attribution items still open |
+| [test/integration/README.md](test/integration/README.md) | what each integration test asserts, and which need an artifact |
+
+**Licence** — MIT, see [LICENSE](LICENSE). **Package id** — `@local/dsh-model-usage`, `private: true`:
+kept deliberately, because the name is a contract with anyone who already installed an older version.
+Ask on the issue tracker for anything not covered here.
