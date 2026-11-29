@@ -110,6 +110,10 @@ const T = mod.__test;
 
 /* ---------------- 小工具 ---------------- */
 
+// Any check that asserts the built-in zh dictionary must run inside withNavigator(['zh-CN'], …).
+// Node's navigator.language follows the machine's LANG/LC_ALL, and dictionaryTranslate re-runs
+// detectLang() on every call, so an unpinned zh assertion passes only on a zh machine and fails on
+// an en_US / C.UTF-8 CI runner for an environmental reason rather than a code one.
 function withNavigator(languages, fn) {
   const desc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const override = { value: { languages, language: languages[0] }, configurable: true, writable: true };
@@ -3486,7 +3490,7 @@ await test('local update preview: POST body, exact identity, bounded errors', as
   assert.equal(network.code, 'network');
 });
 
-await test('local update text: host preview codes and result wording are honest', async () => {
+await test('local update text: host preview codes and result wording are honest', async () => withNavigator(['zh-CN'], async () => {
   const t = T.createTranslator(undefined);
   assert.ok(T.updateErrorText({ code: 'not-newer' }, t).includes('不比当前运行的版本新'));
   assert.ok(T.updateErrorText({ code: 'not-bundle' }, t).includes('没有声明 DSH bundle'));
@@ -3495,7 +3499,7 @@ await test('local update text: host preview codes and result wording are honest'
   assert.ok(T.localUpdateResultText({ application: 'restart-required', version: '0.2.3', restartReason: 'no-hmr' }, t).includes('重启 DSH'));
   assert.ok(T.localUpdateResultText({ application: 'overridden', version: '0.2.3' }, t).includes('更高层覆盖'));
   assert.ok(T.localUpdateResultText({ application: 'applied', version: '0.2.3' }, t).includes('已生效'));
-});
+}));
 
 await test('local update controller: preview, path reset, confirm identity, done', async () => {
   const fakeRemote = fakePluginRemote();
@@ -3570,7 +3574,7 @@ await test('local update controller: preview rejection and manager missing', asy
   controller.dispose();
 });
 
-await test('local update controller: official Remote refusal is failed, transport loss is unknown', async () => {
+await test('local update controller: official Remote refusal is failed, transport loss is unknown', async () => withNavigator(['zh-CN'], async () => {
   const refused = fakePluginRemote({
     install: async () => ({ ok: false, error: { code: 'already-installed', message: 'same spec' } }),
   });
@@ -3595,7 +3599,7 @@ await test('local update controller: official Remote refusal is failed, transpor
   assert.equal(lost.getState().phase, 'unknown');
   assert.equal(transport.calls.wait.length, 1);
   lost.dispose();
-});
+}));
 
 await test('local update controller: restart, failed, cancelled and unknown are distinct', async () => {
   const restarting = fakePluginRemote({
@@ -5506,7 +5510,7 @@ await test('v0.2.11 runCheck: nothing runs automatically, saved rows bounded, cl
   controller.dispose();
 });
 
-await test('v0.2.11 runCheck: a saved directory is read with ?dir= and refusals stay per-row', async () => {
+await test('v0.2.11 runCheck: a saved directory is read with ?dir= and refusals stay per-row', async () => withNavigator(['zh-CN'], async () => {
   const face = makeRunFace({
     versions: (dir) => dir === '/tmp/blocked'
       ? { __status: 403, __body: { error: 'dir-not-allowed', message: 'refused before any stat' } }
@@ -5550,7 +5554,7 @@ await test('v0.2.11 runCheck: a saved directory is read with ?dir= and refusals 
   assert.ok(textOf(failureNode).includes('不在 Host 允许的列表里'),
     'dir-not-allowed 有一句人话：' + textOf(failureNode));
   controller.dispose();
-});
+}));
 
 await test('v0.2.11 stale rows: deleting or editing one source drops exactly that source rows', async () => {
   const face = makeRunFace({
@@ -6236,7 +6240,7 @@ await test('v0.2.11 install trust: only a checked row of a still-saved source ca
   controller.dispose();
 });
 
-await test('v0.2.11 metadata failure degrades safely: rows are unknown and install stays off', async () => {
+await test('v0.2.11 metadata failure degrades safely: rows are unknown and install stays off', async () => withNavigator(['zh-CN'], async () => {
   const face = makeRunFace({
     noMetadata: true,
     local: async (path) => ({ spec: 'file:' + path, name: '@local/dsh-model-usage', version: '9.9.9' }),
@@ -6263,7 +6267,7 @@ await test('v0.2.11 metadata failure degrades safely: rows are unknown and insta
   assert.equal(byClass(node, 'dshmu-update-running-version').length, 0);
   assert.ok(byClass(node, 'dshmu-update-current-version')[0].props['data-dshmu-running-version'] === '');
   controller.dispose();
-});
+}));
 
 await test('v0.2.11 suggestions: allowedRoots are offered, never auto-added; one click adds exactly one row', async () => {
   await withNavigator(['zh-CN'], async () => {
@@ -6441,7 +6445,7 @@ await test('v0.2.11 public tree: source copy never advertises a .tar.gz as previ
   assert.ok(/\.tgz\s*\/\s*\.tar\.gz|\.tgz or \.tar\.gz/.test(en['update.sourceHint']));
 });
 
-await test('v0.2.11 boundary refusals have their own sentences, per channel', async () => {
+await test('v0.2.11 boundary refusals have their own sentences, per channel', async () => withNavigator(['zh-CN'], async () => {
   const t = T.createTranslator(undefined);
   const zh = T.DICTS.zh;
   const en = T.DICTS.en;
@@ -6473,7 +6477,7 @@ await test('v0.2.11 boundary refusals have their own sentences, per channel', as
     assert.ok(!text.includes(code), code + ' 未被映射');
     assert.ok(text.length > 0);
   }
-});
+}));
 
 await test('v0.2.11 shipped UI copy names no private workspace skill or agent', async () => {
   const privateName = new RegExp('dsh-' + 'plugin-' + '|usage0\\d+-', 'i');
