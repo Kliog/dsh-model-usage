@@ -1,6 +1,75 @@
 /**
  * Source: 0.2.8 host contract (month-segment / week grain) + 0.2.9 remote source.
- * DSH model-usage Host plugin — 0.2.11 host source (single-file host plugin).
+ * DSH model-usage Host plugin — 0.2.14 host source (single-file host plugin).
+ *
+ * 0.2.14 moves the Host's route fence onto the connection surface the installed
+ * runtime actually has (@deepseek-ai/dsh 0.2.3-alpha.3), and changes nothing else:
+ * - All nine exact routes are now registered with `auth: 'required'`, so the WebServer
+ *   admits the request BEFORE dispatch — the Host/Origin trust fence plus the
+ *   `connection.authentication` providers, wired by the connection layer itself — and
+ *   hands the handler the admitted Peer as its third argument. The route then proves
+ *   provenance: only a Peer whose `principal.kind` is `owner` is served, every other
+ *   Peer and every missing Peer is refused before the method check, the content type,
+ *   the body, any row config, any filesystem access and any socket. This is exactly the
+ *   shape the shipped `dsh-host-open-in-app` routes use.
+ * - The fence reads that Peer and nothing else: no `connection.admit`, no
+ *   `connection.requestRejection` (removed in DSH 0.2.2-rc.3 — see the installed
+ *   upgrade-guide/v0.2.2-rc.2/connection-page-peer — so a call would be a TypeError), no
+ *   request fields, no capability detection and no older host this release falls back to.
+ *   A missing Peer is refused exactly like
+ *   a non-owner Peer, with 403, and `connection` is not even injected — this plugin has
+ *   no remaining reason to touch the authentication surface. Fail closed is the only
+ *   branch shape, and 401/503 are the carrier's answers, never this plugin's.
+ * - Nothing is widened: no route is added, none becomes anonymous or optional, none
+ *   keeps an unauthenticated form. `local-update/latest` is still 410 for every method
+ *   after the fence, and the ledger, the summary contract, the local and remote gates,
+ *   every bound and every response body are the 0.2.13 behavior.
+ *
+ * 0.2.13 adds the GitHub Releases half of the update source, and it is the same
+ * facility with the same brakes, not a new one:
+ * - A repository row names an `owner/repo` pair, never an address. Two new POST
+ *   routes (`remote-update/releases`, `remote-update/release-preview`) take that
+ *   slug plus an optional page or a tag, and every URL they fetch is COMPOSED here
+ *   from the fixed host `api.github.com` and one of exactly two path shapes, then
+ *   re-checked against the composition immediately before the socket opens. A
+ *   caller cannot name a URL on this path at all, so there is no arbitrary-URL
+ *   surface to reason about.
+ * - The target set is `remoteUpdateAllowedRepos`, defaulting to this project's own
+ *   repository. A configured list SUBSTITUTES it — configuration can only name
+ *   exact extras or narrow, never widen by prefix or wildcard — and a slug off the
+ *   list is refused with 403 `repo-not-allowed` at zero network cost, so a refusal
+ *   cannot be used to probe which repositories a host allow-lists. Nothing here is
+ *   a saved source: no route adds a row, and `local-update/metadata` still answers
+ *   `discovery: 'explicit'` with no remote field at all.
+ * - Listing is metadata and nothing else: one bounded request per Check, zero asset
+ *   bytes, and every still-public release stays visible with a grade — prerelease,
+ *   older, asset-less and digest-less rows are labelled, not hidden — because a
+ *   filtered list would read as a complete one. Paging is bounded (one page per
+ *   request, 100 rows, 32 assets, 512 KiB) and a next page is offered only when the
+ *   upstream Link header equals the address this Host would itself compose; a rate
+ *   limit is reported as `rate-limited` with the wait the headers carried, never
+ *   folded into `remote-unreachable`.
+ * - Preview is the exact versioned asset: the archive name comes from the tag, the
+ *   release's own `SHA256SUMS.txt` must cover it, GitHub's `assets[].digest` must
+ *   agree when published, and only after both does the unchanged local identity
+ *   rule (same package, strict SemVer, declares a bundle, strictly newer, and now
+ *   the tag version too) hand back a staged `file:` spec. Installing stays outside
+ *   this file entirely.
+ * - Measured, and the reason one default host was added: GitHub answers a
+ *   `releases/download/...` request with a 302 to `release-assets.githubusercontent.com`,
+ *   so `REMOTE_DEFAULT_HOSTS` names both asset stores. Every hop is still
+ *   re-validated, every resolved address still goes through the SSRF fence, the
+ *   size and deadline bounds are unchanged, and a configured proxy is still
+ *   refused rather than bypassed. The existing archive-preview route gained the
+ *   repository gate as well: a `github.com` asset link whose owner/repo is not
+ *   allow-listed is now refused where 0.2.12 accepted it. That is the only
+ *   behavior change to a 0.2.9 route, and it is a tightening.
+ * - Unchanged in this release: the ledger, the summary route and its grain
+ *   handling, all four local-update routes and their trust gates, the preview
+ *   validation rules, `remoteUpdateEnabled` default off, the one-in-flight gate,
+ *   the private staging layout, and the module capability set — no child process,
+ *   no new import, still exactly one outbound call site, no credential of any
+ *   kind, no install, no restart.
  *
  * 0.2.11 makes local version discovery EXPLICIT-ONLY. Nothing in this file scans a
  * directory any more because a request happened to arrive: the root a listing walks
@@ -15,7 +84,7 @@
  *   "otherwise use the default root" path, and no path a request can name that the
  *   host did not derive first.
  * - `GET local-update/latest` is RETIRED: it answers 410 `{ error: 'retired' }` for
- *   every method, after the connection fence, with zero filesystem access. The
+ *   every method, after the owner fence, with zero filesystem access. The
  *   newest strictly-newer verified archive is now the `latest` field of the explicit
  *   `versions` listing, so retirement adds no capability and removes one implicit
  *   scan. `resolveArtifactRoot` — the 0.2.6…0.2.10 "pick the first candidate root
@@ -77,10 +146,11 @@
  *   newest-artifact path, which now refuses without touching the filesystem;
  *   plus the remote preview POST and its read-only capability GET.
  *   Every exact route sits in
- *   front of the `/api` prefix bridge, so each enforces the connection trust
- *   fence itself via `connection.requestRejection` (Host/Origin fence + browser
- *   auth) before answering — the shipped open-in-app route follows the same
- *   pattern. 0.2.11 scans nothing by default: a listing answers only for a
+ *   front of the `/api` prefix bridge, so each declares `auth: 'required'` and then
+ *   enforces the owner fence on the Peer the carrier admitted (Host/Origin fence +
+ *   browser authentication, applied by the WebServer before dispatch) before answering
+ *   — the shipped open-in-app route follows the same pattern. 0.2.11 scans nothing by
+ *   default: a listing answers only for a
  *   `dir` the caller supplied explicitly AND that matches a root this host
  *   derived for itself (row config, deployment env, or the official harness
  *   workspace `artifacts` directory), the walk stays depth-one and shape-governed,
@@ -135,7 +205,7 @@
  *     grain and page.
  *   Errors: 400 bad period/tz/date/granularity/instant/chart/page (date outside
  *   day|week, malformed, or in the future; a grain with a period other than
- *   total), 405 non-GET, 401/403 unauthenticated.
+ *   total), 405 non-GET, 403 forbidden (no owner Peer).
  *
  *   POST /api/dsh-model-usage/local-update/preview
  *     Request: application/json, exactly { path: "<absolute host path ending .tgz>" };
@@ -148,14 +218,14 @@
  *     Errors: 400 invalid request/path/archive, 403 path-not-allowed (outside an allowed
  *     root, or not in the version-directory layout), 404 dir-unavailable / not-found,
  *     405 non-POST, 413 too large, 415 non-JSON, 422 sums-missing / digest-mismatch,
- *     422 wrong package/version/bundle/not-newer, 401/403 unauthenticated.
+ *     422 wrong package/version/bundle/not-newer, 403 forbidden (no owner Peer).
  *     A 400/403/404 refusal costs no archive read; a 422 sums/digest answer is computed
  *     from the archive bytes, because comparing a digest means hashing them. Nothing here
  *     installs, extracts or writes; the manifest is read from the gzip/tar stream alone.
  *
  *   GET /api/dsh-model-usage/local-update/latest
  *     RETIRED in 0.2.11. Every method is answered 410 JSON { error: 'retired',
- *     message } after the connection fence, and the handler reads nothing: no
+ *     message } after the owner fence, and the handler reads nothing: no
  *     directory is named, listed, opened or stat'ed on this path, so the route
  *     cannot be an implicit scan any more. The newest strictly-newer verified
  *     archive is the `latest` field of the explicit `versions` listing below,
@@ -181,8 +251,8 @@
  *     entry labelled `origin` = 'config' | 'env' | 'workspace'; paths are
  *     host-derived, may or may not exist, and are never taken from a request.
  *     Errors: 405 non-GET (empty, `Allow: GET`), 500 { error: 'metadata-failed',
- *     message } when this package's own version is unreadable, 401/403
- *     unauthenticated.
+ *     message } when this package's own version is unreadable, 403 forbidden
+ *     (no owner Peer).
  *
  *   GET /api/dsh-model-usage/local-update/versions?dir=<absolute host directory>
  *     Request: no body. `dir` is REQUIRED and must be supplied explicitly by the
@@ -204,7 +274,7 @@
  *     symlink, is not a directory, or cannot be listed;
  *     500 { error: 'versions-failed', message } for an internal failure only (this
  *     package's own version unreadable, or a listing bound tripped mid-read);
- *     405 non-GET (empty, `Allow: GET`), 401/403 unauthenticated.
+ *     405 non-GET (empty, `Allow: GET`), 403 forbidden (no owner Peer).
  *     The whole update-source list of that one named directory, newest-first: every
  *     archive that passes the same bounded checksum + identity validation the
  *     0.2.10 newest-artifact check required, including versions older than or equal
@@ -271,15 +341,73 @@
  *     413 too-large, 415 non-JSON, 422 invalid-archive/wrong-package/
  *     invalid-version/not-bundle/not-newer/digest-mismatch, 500 remote-failed,
  *     502 remote-unreachable/proxy-unsupported, 503 remote-disabled/
- *     staging-unavailable, 401/403 unauthenticated. Every body is
+ *     staging-unavailable, 403 forbidden (no owner Peer). Every body is
  *     { error, message } with a fixed sentence: no echoed URL, no upstream text.
  *
  *   GET /api/dsh-model-usage/remote-update/status
  *     Request: no body, no parameters. Read-only and network-free: it reports
  *     what the remote preview would accept, nothing more.
- *     -> 200 JSON { enabled, reason, hosts, maxBytes, timeoutMs }
- *     `reason` is 'disabled', 'no-hosts', 'proxy-unsupported' or null.
- *     Errors: 405 non-GET (empty, `Allow: GET`), 401/403 unauthenticated.
+ *     -> 200 JSON { enabled, reason, hosts, maxBytes, timeoutMs,
+ *                   repos, releasePaths, releaseLimits }
+ *     `reason` is 'disabled', 'no-hosts', 'no-repos', 'proxy-unsupported' or null.
+ *     0.2.13 adds three keys: `repos` is the effective target allow-list,
+ *     `releasePaths` the two fixed API path shapes this plugin will compose, and
+ *     `releaseLimits` the paging and byte bounds. None of them is a saved source.
+ *     Errors: 405 non-GET (empty, `Allow: GET`), 403 forbidden (no owner Peer).
+ *
+ *   POST /api/dsh-model-usage/remote-update/releases                            (0.2.13)
+ *     Request: application/json, exactly { repo: "owner/repo" } with an optional
+ *     integer page; body <= 4 KiB, repo <= 512 chars, tag-free by construction.
+ *     -> 200 JSON { source: { kind: 'repo', host: 'api.github.com', repo },
+ *                   currentVersion, page, perPage, limits: { maxPages, perPage },
+ *                   releases: [row], latest: row | null, truncated,
+ *                   next: { page } | null, pagination, reason: null, rate }
+ *       row = { id, tag, version, name, prerelease, draft, publishedAt, createdAt,
+ *               newer, installable, reasons, asset: { name, size, state, digest,
+ *               sums } | null }
+ *       A row is information, never an offer: no row carries a spec, and this
+ *       route transfers zero asset bytes. `reasons` codes are stable; the ones that
+ *       block an install alone are `tag-name-not-semver`, `version-not-newer`,
+ *       `no-tgz-asset`, `asset-name-mismatch`, `asset-state-not-uploaded`,
+ *       `sums-missing` and `digest-unavailable` (RELEASE_INSTALL_BLOCKERS), while
+ *       `prerelease`, `draft` and `digest-missing` are labels only.
+ *       `pagination` is 'link-validated', 'link-invalid', 'link-absent' or
+ *       'not-requested'; `next` is published only for a validated next page, and a
+ *       ceiling or an unhonourable link sets `truncated` instead of implying the
+ *       history ended. `rate` echoes the quota headers actually received.
+ *     Errors: 400 invalid-request/repo-invalid/page-invalid, 403 repo-not-allowed
+ *     (no network, no existence leak), 404 release-not-found, 405 non-POST,
+ *     409 busy, 413 releases-too-large, 415 non-JSON, 422 releases-malformed,
+ *     500 releases-failed, 502 remote-unreachable/upstream-error/upstream-redirect/
+ *     proxy-unsupported, 503 remote-disabled/rate-limited, 403 forbidden (no owner Peer).
+ *     A `rate-limited` body additionally carries { retryAfterSeconds, resetAt }.
+ *
+ *   POST /api/dsh-model-usage/remote-update/release-preview                     (0.2.13)
+ *     Request: application/json, exactly { repo: "owner/repo", tag: "v<SemVer>" }.
+ *     -> 200 JSON { spec, name, version,
+ *                   source: { kind: 'repo', host: 'github.com', repo, tag, path },
+ *                   archive: { filename, bytes, sha256, reused },
+ *                   digest: { computed, api, sums, basis: 'sums' | 'sums+api' } }
+ *       `spec` is the same kind of value the remote archive preview returns: a
+ *       `file:` address of an archive this Host staged and validated, and the only
+ *       value the page may hand to the official install RPC.
+ *     Order: repo grammar, repo allow-list (no network), tag grammar, strictly
+ *     newer, one fixed-shape API read, release and asset identity, the bounded
+ *     `SHA256SUMS.txt` sidecar (required), the bounded archive, the digest
+ *     comparison against every available attestation, the archive manifest, and
+ *     only then staging plus the unchanged on-disk validation. A refusal after
+ *     staging removes the file. At most three requests happen (1 API + 2 files);
+ *     nothing is extracted, executed or installed and no credential is sent.
+ *     Errors: 400 invalid-request/repo-invalid/tag-invalid/tag-name-not-semver/
+ *     address-blocked, 403 repo-not-allowed, 404 release-not-found, 405 non-POST,
+ *     409 busy, 413 too-large/sums-too-large/releases-too-large, 415 non-JSON,
+ *     422 releases-malformed/release-tag-mismatch/no-tgz-asset/asset-name-mismatch/
+ *     asset-state-not-uploaded/asset-url-mismatch/sums-missing/sums-entry-missing/
+ *     sums-malformed/digest-mismatch/invalid-archive/wrong-package/invalid-version/
+ *     not-bundle/not-newer/version-mismatch, 500 releases-failed/remote-failed,
+ *     502 remote-unreachable/upstream-error/upstream-redirect/proxy-unsupported,
+ *     503 remote-disabled/rate-limited/staging-unavailable, 403 forbidden (no owner Peer).
+ *
  *
  * Plugin form: pure ESM JavaScript, dependency-free (Node builtins only),
  * entry `src/host/index.js`; exports `name`, `inject`, `apply`. No `Config`
@@ -303,8 +431,13 @@ import { gunzip } from 'node:zlib'
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'model-usage'
 
-/** Services this plugin joins; the route needs the carrier and the fence. */
-export const inject = ['webServer', 'connection']
+/**
+ * Services this plugin joins: only the HTTP carrier. Admission is the WebServer's own
+ * job for a route declared `auth: 'required'`, so this plugin deliberately does NOT
+ * inject `connection` — it has no reason to reach an authentication surface at all, and
+ * a smaller injection list is a smaller dependency surface.
+ */
+export const inject = ['webServer']
 
 /** Exact route paths served by this plugin. */
 export const SUMMARY_PATH = '/api/dsh-model-usage/summary'
@@ -398,6 +531,29 @@ export const LOCAL_UPDATE_PACKAGE = '@local/dsh-model-usage'
 export const REMOTE_UPDATE_PREVIEW_PATH = '/api/dsh-model-usage/remote-update/preview'
 export const REMOTE_UPDATE_STATUS_PATH = '/api/dsh-model-usage/remote-update/status'
 
+/**
+ * 0.2.13: the two GitHub Releases routes. Both are POST-only and both sit behind
+ * the same owner fence as every other route in this file, so a listing
+ * cannot be reached by a page load, an image tag or a prefetch — only by the
+ * explicit Check action of the page. Neither is ever called by the Host itself.
+ */
+export const REMOTE_RELEASES_PATH = '/api/dsh-model-usage/remote-update/releases'
+export const REMOTE_RELEASE_PREVIEW_PATH = '/api/dsh-model-usage/remote-update/release-preview'
+
+/** The source kind of a repository listing; the archive routes keep `'remote'`. */
+export const REPO_SOURCE_KIND = 'repo'
+
+/**
+ * The only API host this plugin will ever talk to, and the CLOSED set of path
+ * shapes below it. Neither is a request input: the Host composes
+ * `https://api.github.com/repos/<owner>/<repo>/releases[?per_page=100&page=N]` and
+ * `https://api.github.com/repos/<owner>/<repo>/releases/tags/<tag>` from a
+ * validated `owner/repo` slug and a validated tag, and refuses any URL it did not
+ * compose itself. A caller never supplies an address to fetch.
+ */
+export const GITHUB_API_HOST = 'api.github.com'
+export const GITHUB_RELEASE_HOST = 'github.com'
+
 /** The source kind the remote preview answers with; the local routes keep `'local'`. */
 export const REMOTE_UPDATE_SOURCE_KIND = 'remote'
 
@@ -414,14 +570,38 @@ export const REMOTE_HOSTS_CONFIG_KEY = 'remoteUpdateAllowedHosts'
 export const REMOTE_BYTES_CONFIG_KEY = 'remoteUpdateMaxBytes'
 export const REMOTE_TIMEOUT_CONFIG_KEY = 'remoteUpdateTimeoutMs'
 export const REMOTE_PINS_CONFIG_KEY = 'remoteUpdatePins'
+/**
+ * 0.2.13: the exact `owner/repo` targets a release listing or release preview may
+ * name. Entries are compared lowercased and must be a bare slug — no wildcard, no
+ * URL, no port, no account decoration — and an unusable entry is dropped, never
+ * repaired. A NON-EMPTY configured list REPLACES {@link DEFAULT_REMOTE_REPOS}
+ * (the same semantics as `remoteUpdateAllowedHosts`), so configuration can only
+ * substitute exact extras or narrow the set; it can never widen it by prefix.
+ */
+export const REMOTE_REPOS_CONFIG_KEY = 'remoteUpdateAllowedRepos'
+
+/**
+ * The project's own repository, and the only target when the operator enabled the
+ * remote surface without naming repos of their own. It is a HOST-SIDE TARGET
+ * ALLOW-LIST, never a saved source: no route adds a row, no listing runs without
+ * an explicit POST naming this repo, and `local-update/metadata` still reports
+ * `discovery: 'explicit'` with no remote default of any kind.
+ */
+export const DEFAULT_REMOTE_REPOS = ['kliog/dsh-model-usage']
 
 /**
  * The hosts a remote archive may be fetched from when the operator configured no
  * list of their own. `github.com` is accepted only in its exact release-asset
- * download form; `objects.githubusercontent.com` is GitHub's release asset store,
- * which the first host redirects to.
+ * download form; `objects.githubusercontent.com` and
+ * `release-assets.githubusercontent.com` are GitHub's release asset stores, which
+ * that first host redirects to. Measured on the published release: GitHub answers
+ * a `/releases/download/<tag>/<asset>` request with one 302 to
+ * `release-assets.githubusercontent.com`, so both stores are needed for a real
+ * download. The entry adds no new rule: every hop is still re-validated by
+ * classifyRemoteUrl (https, default port, no access information, exact allow-list
+ * match) and every resolved address by the connect-time fence.
  */
-export const REMOTE_DEFAULT_HOSTS = ['github.com', 'objects.githubusercontent.com']
+export const REMOTE_DEFAULT_HOSTS = ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']
 
 /** Bounds for one remote request. A fetch never exceeds any of them. */
 export const REMOTE_URL_LIMIT = 2048
@@ -432,12 +612,39 @@ export const REMOTE_CONNECT_TIMEOUT_MS = 15000
 export const REMOTE_TEMP_STALE_MS = 30 * 60 * 1000
 export const REMOTE_TEMP_SCAN_LIMIT = 2000
 
+/**
+ * Bounds of the 0.2.13 Releases surface. Every one of them is a fixed host
+ * constant: a request may pick a page number inside RELEASES_MAX_PAGES and nothing
+ * else. GitHub clamps an over-large `per_page` silently (a `per_page=101` call
+ * answers 200 with a 100-row page, not 422), so the Host pins the value it sends
+ * AND the value it reads instead of trusting what it asked for.
+ */
+export const RELEASES_PER_PAGE = 100
+export const RELEASES_MAX_PAGES = 20
+export const RELEASES_MAX_ROWS = 100
+export const RELEASES_MAX_ASSETS = 32
+export const RELEASES_REPO_LIMIT = 512
+export const RELEASES_TAG_LIMIT = 128
+export const RELEASES_TEXT_LIMIT = 200
+export const RELEASES_API_MAX_BYTES = 512 * 1024
+export const RELEASES_SUMS_MAX_BYTES = 16 * 1024
+
 /** The one path shape `github.com` is trusted for: a release asset download. */
 const GITHUB_RELEASE_ASSET = /^\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/releases\/download\/[^\s/]{1,200}\/[^\s/]{1,200}$/
 /** A GitHub path that names a repository or a page rather than one asset. */
 const GITHUB_PAGE_SHAPE = /^\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}(?:\/(?:releases|archive)(?:\/|$)|$)/
 /** An archive file name tail. */
 const TARBALL_NAME = /\.(?:tgz|tar\.gz)$/i
+/** A bare owner/repo slug: the only shape a repository source may take. */
+const REPO_SLUG_PATTERN = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
+/** A release tag name: no path separator, no whitespace, bounded. */
+const RELEASE_TAG_PATTERN = /^[A-Za-z0-9._-]{1,128}$/
+/** v + strict SemVer, or bare strict SemVer, and nothing else (no build metadata). */
+const RELEASE_VERSION_PATTERN = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[A-Za-z-][0-9A-Za-z-]*))*))?$/
+/** A GitHub assets[].digest value, the `sha256:<64 hex>` form. */
+const API_DIGEST_PATTERN = /^sha256:([0-9a-f]{64})$/i
+/** The checksum manifest name the packaging standard mandates for every release. */
+const RELEASE_SUMS_ASSET_NAME = 'SHA256SUMS.txt'
 /** Host suffixes that point at name services this plugin will not resolve. */
 const LOCAL_ONLY_HOST_SUFFIXES = ['.local', '.internal', '.localhost', '.localdomain', '.home.arpa', '.intranet', '.lan']
 /** Environment variables whose presence means traffic must go through a proxy we do not implement. */
@@ -2109,20 +2316,16 @@ export async function previewLocalUpdate(path, currentVersion) {
 }
 
 /**
- * Answer one local-update preview POST. The connection trust fence is applied
+ * Answer one local-update preview POST. The owner fence is applied
  * before method, body, path or archive handling; no install is ever started.
  * @param {object} ctx - Cordis plugin context.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
  * @param {string | undefined} currentVersion
  */
-async function handleLocalUpdatePreview(ctx, req, res, currentVersion, options = {}) {
-  const rejection = ctx.connection.requestRejection(req)
-  if (rejection !== undefined) {
-    res.statusCode = rejection
-    res.end()
-    return
-  }
+async function handleLocalUpdatePreview(ctx, req, res, peer, currentVersion, options = {}) {
+  if (!ownerFence(res, peer)) return
   if (req.method !== 'POST') {
     res.statusCode = 405
     res.setHeader('Allow', 'POST')
@@ -2165,6 +2368,59 @@ function sendPreviewJson(res, status, body) {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Content-Length', Buffer.byteLength(payload))
   res.end(payload)
+}
+
+// ---------------------------------------------------------------------------
+// Connection fence: one admitted owner Peer, decided before any other route logic
+// ---------------------------------------------------------------------------
+
+/**
+ * The one principal this plugin serves: the local user who owns this Host. Every
+ * other kind a driver may merge into the principal map — and a request with no Peer
+ * at all — is refused. Never relaxed per route, per method or per configuration.
+ */
+const FENCE_OWNER = 'owner'
+
+/**
+ * The single refusal this plugin answers for itself. 401 and 503 belong to the carrier's
+ * admission and cannot be produced here: a handler runs only once the WebServer decided
+ * the request is authenticated, so the only thing left to refuse is wrong provenance.
+ */
+const FENCE_REFUSAL_STATUS = 403
+const FENCE_REFUSAL_ERROR = 'forbidden'
+
+/**
+ * Decide one request's trust from the Peer its carrier already admitted, and answer it
+ * when it does not pass, so a caller that is not the host owner cannot observe anything
+ * else about the route.
+ *
+ * Division of labour on the target runtime (@deepseek-ai/dsh 0.2.3-alpha.3):
+ * 1. The WebServer. Every route here is registered `auth: 'required'`, so the carrier
+ *    runs the Host/Origin trust fence and the `connection.authentication` providers
+ *    BEFORE dispatch and answers an undecided caller itself (401 without usable
+ *    credentials, 503 with no authentication decision). An unauthenticated request
+ *    never reaches a handler of this plugin.
+ * 2. This fence, and nothing more: provenance. A Peer whose `principal.kind` is `owner`
+ *    is served; every other Peer is refused with 403. The check runs first in every
+ *    handler, before the method check, the content type, the body, any row config, any
+ *    filesystem access and any socket.
+ *
+ * Fail closed is structural, not a branch: the verdict reads ONLY its `peer` argument —
+ * no `ctx`, no `req`, no capability detection, no version sniffing, no second admission
+ * of an already-admitted request (that was the removed `connection.requestRejection`
+ * shape) — so a carrier that hands over nothing cannot fall through to a permissive
+ * path, and no route of this plugin has an unauthenticated form to fall back to.
+ * @param {import('node:http').ServerResponse} res - answered here when this returns false.
+ * @param {{ principal?: { kind?: string } } | undefined} peer - carrier-admitted Peer.
+ * @returns {boolean} true only when the caller is the admitted owner.
+ */
+function ownerFence(res, peer) {
+  if (peer?.principal?.kind === FENCE_OWNER) return true
+  sendPreviewJson(res, FENCE_REFUSAL_STATUS, {
+    error: FENCE_REFUSAL_ERROR,
+    message: 'owner access required',
+  })
+  return false
 }
 
 // ---------------------------------------------------------------------------
@@ -3118,14 +3374,10 @@ function versionsPayload(path, currentVersion, listing, extras = {}) {
  * @param {object} ctx - Cordis plugin context.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
  */
-async function handleLocalUpdateLatest(ctx, req, res) {
-  const rejection = ctx.connection.requestRejection(req)
-  if (rejection !== undefined) {
-    res.statusCode = rejection
-    res.end()
-    return
-  }
+async function handleLocalUpdateLatest(ctx, req, res, peer) {
+  if (!ownerFence(res, peer)) return
   sendPreviewJson(res, 410, {
     error: LOCAL_UPDATE_ERROR_RETIRED,
     message: 'the implicit newest-artifact check is retired; list one explicit artifact directory instead',
@@ -3141,18 +3393,14 @@ async function handleLocalUpdateLatest(ctx, req, res) {
  * @param {object} ctx - Cordis plugin context.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
  * @param {{ config: unknown, currentVersion: string | undefined,
  *   env?: Record<string, string | undefined>,
  *   allowedRoots?: Array<{path: string}> | (() => Promise<Array<{path: string}>>),
  *   warn?: (message: string) => void }} options
  */
-async function handleLocalUpdateMetadata(ctx, req, res, options) {
-  const rejection = ctx.connection.requestRejection(req)
-  if (rejection !== undefined) {
-    res.statusCode = rejection
-    res.end()
-    return
-  }
+async function handleLocalUpdateMetadata(ctx, req, res, peer, options) {
+  if (!ownerFence(res, peer)) return
   if (req.method !== 'GET') {
     res.statusCode = 405
     res.setHeader('Allow', 'GET')
@@ -3182,7 +3430,7 @@ async function handleLocalUpdateMetadata(ctx, req, res, options) {
 }
 
 /**
- * Answer one explicit-directory listing GET. The connection trust fence runs before
+ * Answer one explicit-directory listing GET. The owner fence runs before
  * the method check, and the method check runs before any path is examined, so an
  * untrusted request never reaches the filesystem. Unlike 0.2.10 this route has no
  * default root: `dir` must be supplied explicitly, must be one of this host's own
@@ -3190,18 +3438,14 @@ async function handleLocalUpdateMetadata(ctx, req, res, options) {
  * @param {object} ctx - Cordis plugin context.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
  * @param {{ config: unknown, currentVersion: string | undefined,
  *   env?: Record<string, string | undefined>,
  *   allowedRoots?: Array<{path: string}> | (() => Promise<Array<{path: string}>>),
  *   warn?: (message: string) => void }} options
  */
-async function handleLocalUpdateVersions(ctx, req, res, options) {
-  const rejection = ctx.connection.requestRejection(req)
-  if (rejection !== undefined) {
-    res.statusCode = rejection
-    res.end()
-    return
-  }
+async function handleLocalUpdateVersions(ctx, req, res, peer, options) {
+  if (!ownerFence(res, peer)) return
   if (req.method !== 'GET') {
     res.statusCode = 405
     res.setHeader('Allow', 'GET')
@@ -3351,11 +3595,32 @@ function blockedIpv4Octets(a, b, c, d) {
 }
 
 /**
+ * The `owner/repo` a github.com path names, lowercased, or `null` when the path
+ * does not start with two slug-shaped segments. Pure string arithmetic: it costs no
+ * network call and no filesystem call, and it is the only way the repository
+ * allow-list is consulted for an address a caller pasted.
+ * @param {string} path - an already-parsed URL pathname.
+ * @returns {string | null}
+ */
+function repoOfReleasePath(path) {
+  const match = /^\/([A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100})\//.exec(path)
+  return match === null ? null : match[1].toLowerCase()
+}
+
+/**
  * Validate one remote address against the policy and return the pieces the fetch
  * and the response need. Only the origin and pathname are ever returned for
  * display: a query string can hold a signature or a token and is never echoed.
+ *
+ * 0.2.13 adds one rule and relaxes none: a `github.com` address in release-asset
+ * form must also name a repository on the target allow-list (`policy.repos`,
+ * defaulting to {@link DEFAULT_REMOTE_REPOS} when the caller passes no list). The
+ * check is string arithmetic on the pathname, so a refusal costs no DNS, no socket
+ * and no filesystem call, and it cannot be used to probe whether a release exists.
+ * Asset-store hosts carry no repository path, so they stay governed by the host
+ * allow-list plus the shape rules, and every hop is re-validated here.
  * @param {string} raw - the address as typed, or a redirect target.
- * @param {{hosts: string[], isRedirect?: boolean}} policy
+ * @param {{hosts: string[], repos?: string[], isRedirect?: boolean}} policy
  * @returns {{href: string, host: string, path: string}}
  */
 export function classifyRemoteUrl(raw, policy) {
@@ -3383,10 +3648,19 @@ export function classifyRemoteUrl(raw, policy) {
   const allowed = Array.isArray(policy?.hosts) ? policy.hosts : []
   if (!allowed.includes(host)) throw invalid('the host is not in the configured remote allowlist')
   const path = url.pathname
+  const repoSet = Array.isArray(policy?.repos) ? policy.repos : [...DEFAULT_REMOTE_REPOS]
+  const gateRepo = () => {
+    if (host !== GITHUB_RELEASE_HOST) return
+    const repo = repoOfReleasePath(path)
+    if (repo !== null && !repoSet.includes(repo)) {
+      throw new PreviewRefusal(403, 'repo-not-allowed', 'that repository is not on the configured remote target allowlist')
+    }
+  }
   if (policy?.isRedirect === true) {
+    gateRepo()
     return { href: `${url.origin}${path}${url.search}`, host, path }
   }
-  if (!TARBALL_NAME.test(path)) {
+  if (policy?.requireArchiveName !== false && !TARBALL_NAME.test(path)) {
     if (host === 'github.com' && GITHUB_PAGE_SHAPE.test(path)) {
       throw new PreviewRefusal(400, 'unsupported-form', 'paste the exact release asset download link, not the repository or release page')
     }
@@ -3395,16 +3669,31 @@ export function classifyRemoteUrl(raw, policy) {
   if (host === 'github.com' && !GITHUB_RELEASE_ASSET.test(path)) {
     throw new PreviewRefusal(400, 'unsupported-form', 'only a github.com release asset download link is accepted')
   }
+  gateRepo()
   return { href: `${url.origin}${path}${url.search}`, host, path }
 }
 
-/** Read the remote row-config keys into bounded, normalized values. */
+/**
+ * Read the remote row-config keys into bounded, normalized values.
+ *
+ * `repos` is the 0.2.13 target allow-list. A raw entry survives only as an exact
+ * `owner/repo` slug: trimmed, lowercased, matching the slug grammar, so a
+ * wildcard, a URL, a port, a nested path or an account decoration is dropped
+ * rather than repaired. Absent / empty / not-an-array means the project default;
+ * a list that normalizes to nothing stays empty, which the capability route
+ * reports as `no-repos` and every release request refuses.
+ */
 export function normalizeRemoteConfig(config = {}, env = process.env) {
   const rawHosts = Array.isArray(config?.[REMOTE_HOSTS_CONFIG_KEY]) ? config[REMOTE_HOSTS_CONFIG_KEY] : []
   const hosts = [...new Set(rawHosts
     .filter((entry) => typeof entry === 'string' && !entry.includes('*') && !entry.includes('@'))
     .map((entry) => entry.trim().toLowerCase().replace(/^\[|\]$/g, ''))
     .filter((entry) => /^[a-z0-9][a-z0-9._-]{0,252}$/.test(entry) && entry.includes('.')))]
+  const rawRepos = Array.isArray(config?.[REMOTE_REPOS_CONFIG_KEY]) ? config[REMOTE_REPOS_CONFIG_KEY] : []
+  const repos = [...new Set(rawRepos
+    .filter((entry) => typeof entry === 'string' && entry.trim().length <= RELEASES_REPO_LIMIT)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => REPO_SLUG_PATTERN.test(entry)))]
   const maxBytes = clampNumber(config?.[REMOTE_BYTES_CONFIG_KEY], REMOTE_MAX_BYTES_CEILING, 1024, REMOTE_MAX_BYTES_CEILING)
   const timeoutMs = clampNumber(config?.[REMOTE_TIMEOUT_CONFIG_KEY], REMOTE_CONNECT_TIMEOUT_MS, 3000, REMOTE_TIMEOUT_CEILING_MS)
   const pins = {}
@@ -3420,6 +3709,10 @@ export function normalizeRemoteConfig(config = {}, env = process.env) {
     enabled: config?.[REMOTE_ENABLED_CONFIG_KEY] === true,
     hosts: hosts.length > 0 ? hosts : [...REMOTE_DEFAULT_HOSTS],
     configuredHosts: hosts,
+    repos: rawRepos.length > 0 ? repos : [...DEFAULT_REMOTE_REPOS],
+    configuredRepos: repos,
+    reposProvided: rawRepos.length > 0,
+    usesDefaultRepos: rawRepos.length === 0,
     maxBytes,
     timeoutMs,
     pins,
@@ -3479,12 +3772,35 @@ async function resolveAllowedGuarded(hostname, options, resolveRecords) {
 }
 
 /**
+ * The only request headers a caller may replace on the shared transport: the API
+ * listing needs a different `accept`. Everything else is fixed, and a caller
+ * cannot add access information — an `authorization`, `cookie` or `host` key here
+ * is dropped, never merged, because this plugin sends no credentials anywhere.
+ * @param {object | undefined} headers
+ * @returns {Record<string, string>}
+ */
+export function safeRequestHeaders(headers) {
+  const safe = {}
+  if (headers === null || typeof headers !== 'object') return safe
+  for (const key of ['accept', 'user-agent']) {
+    const value = headers[key]
+    if (typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\r\n]/.test(value)) {
+      safe[key] = value
+    }
+  }
+  return safe
+}
+
+/**
  * Fetch one https URL with a hard byte cap and a hard deadline. Redirects are
- * `manual` at the caller: this reads exactly one response.
- * @param {{href: string, maxBytes: number, timeoutMs: number, lookup?: Function}} request
+ * `manual` at the caller: this reads exactly one response. This is the plugin's
+ * single outbound call site; the 0.2.13 releases listing reuses it rather than
+ * opening a second one.
+ * @param {{href: string, maxBytes: number, timeoutMs: number, lookup?: Function,
+ *   headers?: object}} request
  * @returns {Promise<{status: number, headers: object, body: Buffer}>}
  */
-export function httpsTransport({ href, maxBytes, timeoutMs, lookup }) {
+export function httpsTransport({ href, maxBytes, timeoutMs, lookup, headers }) {
   return new Promise((resolvePromise, rejectPromise) => {
     let url
     try {
@@ -3523,6 +3839,7 @@ export function httpsTransport({ href, maxBytes, timeoutMs, lookup }) {
         accept: 'application/octet-stream',
         'accept-encoding': 'identity',
         'user-agent': 'dsh-model-usage/remote-preview',
+        ...safeRequestHeaders(headers),
       },
       timeout: timeoutMs,
       ...lookup === undefined ? {} : { lookup },
@@ -3668,19 +3985,694 @@ export async function previewRemoteUpdate(rawUrl, currentVersion, options) {
   const lookup = makeGuardedLookup(options?.resolveRecords ?? resolveAllowedRecords)
   const now = options?.now ?? (() => Date.now())
   const warn = options?.warn
-  let current = classifyRemoteUrl(rawUrl, { hosts: policy.hosts })
+  const downloaded = await fetchRemoteArchiveBytes(rawUrl, policy, transport, lookup, {})
+  const archive = downloaded.buffer
+  const sha256 = createHash('sha256').update(archive).digest('hex')
+  // Read the manifest once to learn the version the staged name is built from;
+  // the authoritative decision is still the on-disk validation below.
+  const manifest = await readArchiveManifest(archive)
+  if (manifest.name !== LOCAL_UPDATE_PACKAGE) {
+    throw new PreviewRefusal(422, 'wrong-package', `archive package must be ${LOCAL_UPDATE_PACKAGE}`)
+  }
+  if (!isValidSemver(manifest.version)) {
+    throw new PreviewRefusal(422, 'invalid-version', 'archive package version must be valid SemVer')
+  }
+  const pin = policy.pins?.[manifest.version]
+  if (typeof pin === 'string' && pin !== sha256) {
+    throw new PreviewRefusal(422, 'digest-mismatch', 'the archive digest does not match the digest pinned for that version')
+  }
+  const staged = await stageRemoteArchive({ archive, version: manifest.version, sha256, policy, stagingDir, now, warn })
+  // Same-package, valid SemVer, declared bundle, strictly newer — re-read from
+  // disk, exactly as the local preview route validates a caller-named archive.
+  let verified
+  try {
+    verified = await inspectLocalUpdateArchive(staged.path, currentVersion)
+  } catch (error) {
+    await rm(staged.path, { force: true }).catch(() => {})
+    throw error
+  }
+  return {
+    spec: verified.spec,
+    name: verified.name,
+    version: verified.version,
+    source: { kind: REMOTE_UPDATE_SOURCE_KIND, host: downloaded.host, path: downloaded.path },
+    archive: { filename: staged.filename, bytes: archive.length, sha256, reused: staged.reused },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 0.2.13 GitHub Releases source: a repository listing and its release preview.
+//
+// Both halves talk to ONE host (api.github.com) through TWO fixed path shapes,
+// both composed here from a validated slug and tag and never taken from a
+// request. A listing downloads no asset; a preview downloads at most the one
+// archive it names plus that release's SHA256SUMS.txt. Nothing is installed,
+// extracted, executed or restarted, and no GitHub credential exists here.
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether a string holds a control character or any space separator. Written as
+ * code-point arithmetic instead of an escape class so the rule is readable: a
+ * repository slug or a tag carrying whitespace, a C0/C1 control, a BOM or a
+ * zero-width joiner is never usable and never reaches a composed URL.
+ * @param {string} text
+ * @returns {boolean}
+ */
+function hasUnsafeCharacter(text) {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code < 0x21 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return true
+    if (code === 0xa0 || code === 0x2028 || code === 0x2029 || code === 0xfeff) return true
+    if (code >= 0x2000 && code <= 0x200f) return true
+    if (code >= 0x202a && code <= 0x202f) return true
+    if (code === 0x3000) return true
+  }
+  return false
+}
+
+/**
+ * Canonicalize one repository source into an owner/repo slug.
+ *
+ * Two forms are accepted and nothing else: the bare slug, and the canonical
+ * repository address https://github.com/owner/repo (no port, no access
+ * information, no query, no fragment, no path beyond those two segments)
+ * reduced to that slug. The answer is lowercased, because that is the spelling
+ * the allow-list is stored in and the spelling the composed URL uses.
+ *
+ * @param {unknown} value - the repo field of a request body.
+ * @returns {string} a slug matching the repository grammar, lowercased.
+ * @throws {PreviewRefusal} 400 repo-invalid, before any other work.
+ */
+export function normalizeRepoSlug(value) {
+  const refuse = (detail) => new PreviewRefusal(400, 'repo-invalid', `the repository source must be an exact owner/repo pair; ${detail}`)
+  if (typeof value !== 'string') throw refuse('it must be a string')
+  const text = value.trim()
+  if (text.length === 0 || text.length > RELEASES_REPO_LIMIT) {
+    throw refuse('it must be non-empty and within the length limit')
+  }
+  if (hasUnsafeCharacter(text)) throw refuse('it must not contain whitespace or control characters')
+  let candidate = text
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+    let url
+    try {
+      url = new URL(text)
+    } catch {
+      throw refuse('a URL form is only accepted as https://github.com/owner/repo')
+    }
+    if (url.protocol !== 'https:') throw refuse('only an https address is accepted')
+    const authority = text.slice(text.indexOf('://') + 3).split(/[/?#]/)[0]
+    if (authority.includes('@')) throw refuse('the address must not carry access information')
+    if (url.port !== '' && url.port !== '443') throw refuse('only the default https port is accepted')
+    if (url.hostname.toLowerCase().replace(/\.$/, '') !== GITHUB_RELEASE_HOST) {
+      throw refuse('the only accepted address host is github.com')
+    }
+    if (url.search !== '' || url.hash !== '') throw refuse('the address must not carry a query or a fragment')
+    candidate = url.pathname.replace(/^\/+|\/+$/g, '')
+  }
+  candidate = candidate.toLowerCase()
+  if (!REPO_SLUG_PATTERN.test(candidate)) throw refuse('expected owner and repo, each 1-100 of A-Z a-z 0-9 . _ -')
+  return candidate
+}
+
+/**
+ * Validate one release tag and read the version it names.
+ *
+ * A tag is a single path segment of at most 128 characters from the GitHub tag
+ * grammar, and it must spell v plus a strict SemVer, or a bare strict SemVer;
+ * build metadata is refused because the packaged archive name never carries it.
+ * The version returned is the tag's own with the optional v removed, and it is
+ * the only version a preview will accept from a manifest.
+ *
+ * @param {unknown} value - the tag field of a request body.
+ * @returns {{tag: string, version: string}}
+ * @throws {PreviewRefusal} 400 tag-invalid, or 400 tag-name-not-semver.
+ */
+export function normalizeReleaseTag(value) {
+  const invalid = (detail) => new PreviewRefusal(400, 'tag-invalid', `the release tag must be one usable path segment; ${detail}`)
+  if (typeof value !== 'string') throw invalid('it must be a string')
+  const text = value.trim()
+  if (text.length === 0 || text.length > RELEASES_TAG_LIMIT) throw invalid('it must be non-empty and within the length limit')
+  if (hasUnsafeCharacter(text)) throw invalid('it must not contain whitespace or control characters')
+  if (!RELEASE_TAG_PATTERN.test(text)) throw invalid('it must not contain a slash or an unusual character')
+  if (!RELEASE_VERSION_PATTERN.test(text)) {
+    throw new PreviewRefusal(400, 'tag-name-not-semver', 'this plugin only names releases tagged v plus a valid SemVer')
+  }
+  return { tag: text, version: text.startsWith('v') ? text.slice(1) : text }
+}
+
+/**
+ * The archive name one release is expected to carry, derived from the confirmed
+ * tag version and nothing else. A release whose only tarball is GitHub's
+ * auto-generated Source code archive therefore never matches it.
+ * @param {string} version
+ * @returns {string}
+ */
+export function releaseArchiveName(version) {
+  return `local-dsh-model-usage-${version}.tgz`
+}
+
+/**
+ * Compose one API address. The host is a constant, the path is one of exactly two
+ * shapes for this repository, and the query is a fixed pair of parameters.
+ * Nothing a caller typed becomes an address: only an already validated slug and
+ * tag are substituted, and the same composition is re-run by the guard that
+ * checks the string immediately before the socket opens.
+ * @param {string} repo - a canonical slug from normalizeRepoSlug.
+ * @param {{kind: 'list'|'tag', page?: number, tag?: string}} target
+ * @returns {string}
+ */
+function composeApiHref(repo, target) {
+  if (target.kind === 'tag') return `https://${GITHUB_API_HOST}/repos/${repo}/releases/tags/${target.tag}`
+  const page = Number.isInteger(target.page) && target.page >= 1 ? target.page : 1
+  return `https://${GITHUB_API_HOST}/repos/${repo}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`
+}
+
+/**
+ * Refuse any address this file did not just compose. The comparison is exact and
+ * the structure is re-read, so a future edit that builds an API URL somewhere
+ * else fails closed instead of fetching it.
+ * @param {string} href - the address about to be fetched.
+ * @param {string} repo - the canonical slug it was composed for.
+ * @param {{kind: 'list'|'tag', page?: number, tag?: string}} target
+ * @returns {string} the same href, for chaining.
+ * @throws {PreviewRefusal} 500 releases-failed on any disagreement.
+ */
+function assertApiHref(href, repo, target) {
+  const failure = () => new PreviewRefusal(500, 'releases-failed', 'the composed release address was unusable')
+  if (typeof href !== 'string' || href !== composeApiHref(repo, target)) throw failure()
+  let url
+  try {
+    url = new URL(href)
+  } catch {
+    throw failure()
+  }
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== GITHUB_API_HOST) throw failure()
+  if (url.port !== '' || url.username !== '' || url.password !== '' || url.hash !== '') throw failure()
+  const listPath = `/repos/${repo}/releases`
+  if (target.kind === 'tag') {
+    if (url.pathname !== `${listPath}/tags/${target.tag}` || url.search !== '') throw failure()
+    return href
+  }
+  if (url.pathname !== listPath) throw failure()
+  const params = new URLSearchParams(url.search)
+  const keys = [...params.keys()].sort().join(',')
+  if (keys !== 'page,per_page' || params.get('per_page') !== String(RELEASES_PER_PAGE)) throw failure()
+  const page = Number(params.get('page'))
+  if (!Number.isInteger(page) || page < 1 || page > RELEASES_MAX_PAGES) throw failure()
+  return href
+}
+
+/**
+ * Read the upstream quota headers into the honest answer this route gives back.
+ * Values are taken only when they are plain non-negative integers, and the reset
+ * instant only when it is a plausible unix-seconds clock, so a missing or malformed
+ * header stays null instead of becoming a fabricated countdown.
+ * @param {object} headers - lower-cased response headers.
+ * @returns {{limit: number|null, remaining: number|null, used: number|null, resetAt: string|null}}
+ */
+function readRateLimits(headers) {
+  const number = (key) => {
+    const raw = headers?.[key]
+    if (typeof raw !== 'string' || !/^\d{1,10}$/.test(raw.trim())) return null
+    return Number(raw.trim())
+  }
+  const reset = number('x-ratelimit-reset')
+  return {
+    limit: number('x-ratelimit-limit'),
+    remaining: number('x-ratelimit-remaining'),
+    used: number('x-ratelimit-used'),
+    resetAt: reset === null || reset < 1000000000 || reset > 4102444800
+      ? null
+      : new Date(reset * 1000).toISOString(),
+  }
+}
+
+/** Whether the upstream answer says the quota is spent, not that the host is down. */
+function rateLimited(status, headers) {
+  if (status === 429) return true
+  if (status !== 403) return false
+  const raw = headers?.['x-ratelimit-remaining']
+  return typeof raw === 'string' && raw.trim() === '0'
+}
+
+/** How long the caller should wait, from retry-after when present, else the reset. */
+function retryAfterSeconds(headers, rate) {
+  const raw = Number(headers?.['retry-after'])
+  if (Number.isFinite(raw) && raw >= 0 && raw <= 86400) return Math.trunc(raw)
+  if (rate.resetAt !== null) {
+    const seconds = Math.round((Date.parse(rate.resetAt) - Date.now()) / 1000)
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null
+  }
+  return null
+}
+
+/**
+ * Translate a non-success API answer into a stable refusal. A rate limit is
+ * reported as itself, with the wait the headers actually carried: it is never
+ * folded into the generic unreachable answer, because "try later" and "cannot get
+ * there" are different statements to make to a user.
+ * @param {number} status
+ * @param {object} headers
+ * @returns {PreviewRefusal}
+ */
+function upstreamFailure(status, headers) {
+  const rate = readRateLimits(headers)
+  if (rateLimited(status, headers)) {
+    const refusal = new PreviewRefusal(503, 'rate-limited', 'GitHub is rate limiting anonymous release lookups; try again later')
+    refusal.retryAfterSeconds = retryAfterSeconds(headers, rate)
+    refusal.resetAt = rate.resetAt
+    return refusal
+  }
+  if (status === 404 || status === 451) {
+    return new PreviewRefusal(404, 'release-not-found', 'the release was not found at the configured repository')
+  }
+  if (status >= 300 && status < 400) {
+    return new PreviewRefusal(502, 'upstream-redirect', 'the release API redirected, and this plugin does not follow an API redirect')
+  }
+  return new PreviewRefusal(502, 'upstream-error', 'the release API did not answer')
+}
+
+/**
+ * One fixed-shape API GET. It re-checks the composed address, sends no access
+ * information, reads at most RELEASES_API_MAX_BYTES, and never follows a redirect:
+ * a 3xx is a refusal, not a hop, so the API surface cannot be walked off-shape.
+ * @param {{repo: string, target: object, policy: object, transport: Function,
+ *   lookup: Function, warn?: (message: string) => void}} options
+ * @returns {Promise<{json: any, status: number, headers: object, rate: object}>}
+ */
+async function fetchGitHubApi(options) {
+  const { repo, target, policy, transport, lookup } = options
+  const href = assertApiHref(composeApiHref(repo, target), repo, target)
+  let answer
+  try {
+    answer = await transport({
+      href,
+      maxBytes: RELEASES_API_MAX_BYTES,
+      timeoutMs: policy.timeoutMs,
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'dsh-model-usage/remote-releases' },
+      ...(lookup === undefined ? {} : { lookup }),
+    })
+  } catch (error) {
+    if (error instanceof PreviewRefusal) throw error
+    if (error?.remoteCode === 'too-large') {
+      throw new PreviewRefusal(413, 'releases-too-large', 'the release listing is larger than this plugin will read')
+    }
+    if (error?.remoteCode === 'address-blocked') {
+      throw new PreviewRefusal(400, 'address-blocked', 'the host name resolves to an address this plugin will not contact')
+    }
+    throw new PreviewRefusal(502, 'remote-unreachable', 'the release API could not be reached')
+  }
+  const status = Number(answer?.status ?? 0)
+  const headers = answer?.headers ?? {}
+  if (status < 200 || status >= 300) throw upstreamFailure(status, headers)
+  // Belt and braces: the transport enforces the cap on its own, and the answer is
+  // refused again here so no caller can widen it by swapping the transport.
+  if (Buffer.isBuffer(answer.body) && answer.body.length > RELEASES_API_MAX_BYTES) {
+    throw new PreviewRefusal(413, 'releases-too-large', 'the release listing is larger than this plugin will read')
+  }
+  let json
+  try {
+    json = JSON.parse(Buffer.isBuffer(answer.body) ? answer.body.toString('utf8') : '')
+  } catch {
+    throw new PreviewRefusal(422, 'releases-malformed', 'the release API did not return readable JSON')
+  }
+  return { json, status, headers, rate: readRateLimits(headers) }
+}
+
+/**
+ * Decide whether GitHub offered a next page this plugin is allowed to ask for.
+ *
+ * A Link header is only honoured when its rel="next" URL equals, character for
+ * character, the address this Host would itself compose for page N+1 of the same
+ * repository. Anything else — another host, another path, an extra parameter, a
+ * signature, a page number that skips or repeats, a page beyond the bound — is
+ * reported as an invalid link: the listing says it may be incomplete and offers no
+ * continuation, instead of fetching an address it did not choose.
+ *
+ * @param {string | string[] | undefined} header - the raw link header.
+ * @param {string} repo - the canonical slug of this listing.
+ * @param {number} page - the page just read.
+ * @returns {{state: 'link-validated'|'link-invalid'|'link-absent', next: {page: number}|null}}
+ */
+export function parseReleasesLink(header, repo, page) {
+  const raw = Array.isArray(header) ? header[0] : header
+  if (typeof raw !== 'string' || raw.trim() === '') return { state: 'link-absent', next: null }
+  let found = null
+  let malformed = false
+  for (const part of raw.split(',')) {
+    const match = /^\s*<([^>]*)>\s*(?:;(.*))?$/.exec(part)
+    if (match === null) {
+      malformed = true
+      continue
+    }
+    const rel = /rel="?([^";]+)"?/i.exec(match[2] ?? '')
+    if (rel === null) {
+      malformed = true
+      continue
+    }
+    // A prev or last relation is an answer, not a problem: it says where this page
+    // sits. Only a rel="next" this Host cannot reproduce is a refusal.
+    if (rel[1].trim().toLowerCase() !== 'next') continue
+    if (found !== null) return { state: 'link-invalid', next: null }
+    found = match[1].trim()
+  }
+  if (found === null) return { state: malformed ? 'link-invalid' : 'link-absent', next: null }
+  const expectedPage = Number(page) + 1
+  if (!Number.isInteger(expectedPage) || expectedPage > RELEASES_MAX_PAGES) return { state: 'link-invalid', next: null }
+  const expected = composeApiHref(repo, { kind: 'list', page: expectedPage })
+  if (found !== expected) return { state: 'link-invalid', next: null }
+  return { state: 'link-validated', next: { page: expectedPage } }
+}
+
+/** A short text field of a release object, or null when it is unusable. */
+function releaseText(value, limit) {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (text.length === 0 || text.length > limit || hasUnsafeCharacter(text)) return null
+  return text
+}
+
+/** The lowercase hex digest GitHub computed for one asset, when it published one. */
+function apiDigestOf(asset) {
+  const match = API_DIGEST_PATTERN.exec(String(asset?.digest ?? '').trim())
+  return match === null ? null : match[1].toLowerCase()
+}
+
+/**
+ * Map one upstream release into the row the page renders.
+ *
+ * Every release is mapped, including a prerelease, a draft, an older version and a
+ * release with no usable archive: hiding them would make the list look complete in
+ * a way it is not. What the row carries instead is a grade — installable plus the
+ * stable reason codes behind that grade — and the only archive shape considered
+ * is the exact `local-dsh-model-usage-<tag version>.tgz` this project publishes.
+ * The row never carries a spec: a listing is information, not an offer.
+ *
+ * @param {object} release - one element of the API array.
+ * @param {string} currentVersion - the running package version.
+ * @returns {{row: object, truncated: boolean}|null} null when the row is unusable.
+ */
+function releaseRow(release, currentVersion) {
+  if (release === null || typeof release !== 'object' || Array.isArray(release)) return null
+  let truncated = false
+  const tag = releaseText(release.tag_name, RELEASES_TAG_LIMIT)
+  if (tag === null) return null
+  const rawAssets = Array.isArray(release.assets) ? release.assets : []
+  if (rawAssets.length > RELEASES_MAX_ASSETS) truncated = true
+  const assets = rawAssets.slice(0, RELEASES_MAX_ASSETS)
+  const reasons = []
+  let version = null
+  if (RELEASE_VERSION_PATTERN.test(tag)) {
+    version = tag.startsWith('v') ? tag.slice(1) : tag
+  } else {
+    reasons.push('tag-name-not-semver')
+  }
+  let newer = null
+  if (version !== null) {
+    const target = parseSemver(version)
+    const current = parseSemver(currentVersion)
+    newer = target !== undefined && current !== undefined && compareSemver(target, current) > 0
+    if (target !== undefined && current !== undefined && !newer) reasons.push('version-not-newer')
+  }
+  let asset = null
+  if (version !== null) {
+    const expected = releaseArchiveName(version)
+    const named = assets.find((entry) => releaseText(entry?.name, RELEASES_TEXT_LIMIT) === expected)
+    const tgz = named ?? assets.find((entry) => TARBALL_NAME.test(String(entry?.name ?? '')))
+    if (tgz === undefined) reasons.push('no-tgz-asset')
+    else {
+      const name = releaseText(tgz.name, RELEASES_TEXT_LIMIT)
+      const size = Number.isFinite(tgz.size) && tgz.size >= 0 ? tgz.size : null
+      const state = releaseText(tgz.state, 32)
+      const sums = assets.some((entry) => releaseText(entry?.name, RELEASES_TEXT_LIMIT) === RELEASE_SUMS_ASSET_NAME)
+      asset = { name, size, state, digest: apiDigestOf(tgz), sums }
+      if (name !== expected) reasons.push('asset-name-mismatch')
+      if (state !== 'uploaded') reasons.push('asset-state-not-uploaded')
+      if (!sums) reasons.push('sums-missing')
+      if (asset.digest === null) reasons.push('digest-missing')
+    }
+  }
+  if (asset !== null && asset.digest === null && !asset.sums) reasons.push('digest-unavailable')
+  if (release.prerelease === true) reasons.push('prerelease')
+  if (release.draft === true) reasons.push('draft')
+  const installable = reasons.every((reason) => !RELEASE_INSTALL_BLOCKERS.includes(reason))
+  return {
+    row: {
+      id: Number.isInteger(release.id) ? release.id : null,
+      tag,
+      version,
+      name: releaseText(release.name, RELEASES_TEXT_LIMIT),
+      prerelease: release.prerelease === true,
+      draft: release.draft === true,
+      publishedAt: releaseText(release.published_at, 40),
+      createdAt: releaseText(release.created_at, 40),
+      newer,
+      installable,
+      reasons,
+      asset,
+    },
+    truncated,
+  }
+}
+
+/**
+ * Row reason codes that block an install on their own. A prerelease is not one of
+ * them: the user names it explicitly and the tag, the asset and the digest still
+ * have to hold. `sums-missing` and `digest-missing` are not either, because the
+ * other attestation is enough to verify an archive; a release with neither is
+ * `digest-unavailable`, which is.
+ */
+export const RELEASE_INSTALL_BLOCKERS = [
+  'tag-name-not-semver',
+  'version-not-newer',
+  'no-tgz-asset',
+  'asset-name-mismatch',
+  'asset-state-not-uploaded',
+  'digest-unavailable',
+]
+
+/** Every reason code a row can carry, hard and soft, for the page's copy table. */
+export const RELEASE_ROW_REASONS = [...RELEASE_INSTALL_BLOCKERS, 'prerelease', 'draft', 'sums-missing', 'digest-missing']
+
+/**
+ * List the published releases of one allow-listed repository.
+ *
+ * One request, one page, no asset fetched, nothing staged, nothing installed. The
+ * page number comes from the caller but is bounded here and the address is
+ * composed here, so the listing can be continued but never steered. The answer
+ * states what it does not know: a bound that stopped the walk sets `truncated`, a
+ * Link header this plugin could not honour says so, and the quota headers the
+ * upstream actually sent are echoed instead of a guess.
+ *
+ * @param {string} rawRepo - the source as named by the caller.
+ * @param {{page?: number, currentVersion: string, policy: object,
+ *   transport?: Function, resolveRecords?: Function,
+ *   warn?: (message: string) => void}} options
+ * @returns {Promise<object>} the listing payload.
+ */
+export async function listGitHubReleases(rawRepo, options) {
+  const policy = options.policy ?? normalizeRemoteConfig(options.config, options.env)
+  if (policy.proxyConfigured && options.allowProxy !== true) {
+    throw new PreviewRefusal(502, 'proxy-unsupported', 'a proxy is configured on this host; the remote check does not bypass it')
+  }
+  const repo = normalizeRepoSlug(rawRepo)
+  if (!policy.repos.includes(repo)) {
+    throw new PreviewRefusal(403, 'repo-not-allowed', 'that repository is not on the configured remote target allowlist')
+  }
+  const requested = options.page === undefined || options.page === null ? 1 : Number(options.page)
+  if (!Number.isInteger(requested) || requested < 1 || requested > RELEASES_MAX_PAGES) {
+    throw new PreviewRefusal(400, 'page-invalid', `the page must be an integer from 1 to ${RELEASES_MAX_PAGES}`)
+  }
+  const transport = options.transport ?? httpsTransport
+  const lookup = makeGuardedLookup(options.resolveRecords ?? resolveAllowedRecords)
+  const answer = await fetchGitHubApi({
+    repo,
+    target: { kind: 'list', page: requested },
+    policy,
+    transport,
+    ...(lookup === undefined ? {} : { lookup }),
+    warn: options.warn,
+  })
+  const releases = Array.isArray(answer.json) ? answer.json : []
+  if (!Array.isArray(answer.json)) {
+    throw new PreviewRefusal(422, 'releases-malformed', 'the release API did not return a list')
+  }
+  const rows = []
+  let truncated = releases.length > RELEASES_MAX_ROWS
+  for (const release of releases.slice(0, RELEASES_MAX_ROWS)) {
+    const mapped = releaseRow(release, options.currentVersion)
+    if (mapped === null) {
+      truncated = true
+      continue
+    }
+    truncated = truncated || mapped.truncated
+    rows.push(mapped.row)
+  }
+  rows.sort(compareReleaseRows)
+  const link = parseReleasesLink(answer.headers?.link, repo, requested)
+  if (link.state === 'link-invalid') truncated = true
+  return {
+    source: { kind: REPO_SOURCE_KIND, host: GITHUB_API_HOST, repo },
+    currentVersion: options.currentVersion,
+    page: requested,
+    perPage: RELEASES_PER_PAGE,
+    limits: { maxPages: RELEASES_MAX_PAGES, perPage: RELEASES_PER_PAGE },
+    releases: rows,
+    latest: rows.find((row) => row.installable && row.newer === true) ?? null,
+    truncated,
+    next: link.next,
+    pagination: link.state,
+    reason: null,
+    rate: answer.rate,
+  }
+}
+
+/**
+ * Newest first by version, which is not the order upstream sends: GitHub lists
+ * releases by creation time. A row whose tag did not parse as a version keeps the
+ * upstream order after the versioned rows rather than being filed somewhere the
+ * page cannot explain.
+ * @param {object} a
+ * @param {object} b
+ * @returns {number}
+ */
+function compareReleaseRows(a, b) {
+  if (a.version === null && b.version === null) return 0
+  if (a.version === null) return 1
+  if (b.version === null) return -1
+  const left = parseSemver(a.version)
+  const right = parseSemver(b.version)
+  if (left === undefined || right === undefined) return 0
+  return compareSemver(right, left)
+}
+
+/** The release-asset address this Host composes for one file of one release. */
+function composedAssetUrl(repo, tag, fileName) {
+  return `https://${GITHUB_RELEASE_HOST}/${repo}/releases/download/${tag}/${fileName}`
+}
+
+/**
+ * The API's own `browser_download_url` must agree with the address this Host
+ * composed from the confirmed repo, tag and file name. Agreement is checked and
+ * the composed address is what gets fetched: an upstream pointer is never followed
+ * as an instruction, because that would turn a repository answer into a URL source.
+ * @param {unknown} value - the asset's browser_download_url.
+ * @param {string} repo
+ * @param {string} tag
+ * @param {string} fileName
+ * @throws {PreviewRefusal} 422 asset-url-mismatch.
+ */
+function assertAssetUrl(value, repo, tag, fileName) {
+  const mismatch = () => new PreviewRefusal(422, 'asset-url-mismatch', `the published download address for ${fileName} is not the release asset address of that tag`)
+  if (typeof value !== 'string') throw mismatch()
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw mismatch()
+  }
+  const expected = new URL(composedAssetUrl(repo, tag, fileName))
+  if (url.protocol !== expected.protocol || url.hostname.toLowerCase() !== expected.hostname
+    || url.port !== '' || url.pathname !== expected.pathname) throw mismatch()
+}
+
+/**
+ * A bounded, printable `SHA256SUMS.txt` body. A NUL, an oversized file, an
+ * unreasonable line count or an unreasonable line length is a malformed manifest,
+ * which is a refusal rather than a digest the plugin agrees to trust.
+ * @param {Buffer} buffer
+ * @returns {string}
+ */
+function decodeSumsText(buffer) {
+  const malformed = () => new PreviewRefusal(422, 'sums-malformed', 'the checksum manifest of that release is not a usable text file')
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > RELEASES_SUMS_MAX_BYTES) throw malformed()
+  if (buffer.includes(0)) throw malformed()
+  const text = buffer.toString('utf8')
+  if (text.charCodeAt(0) === 0xfeff) throw malformed()
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
+  if (lines.length === 0 || lines.length > 200) throw malformed()
+  if (lines.some((line) => line.length > 300)) throw malformed()
+  return text
+}
+
+/**
+ * Stage a verified archive in this plugin's private directory and hand back the
+ * same validated answer the local preview produces. Shared by the archive preview
+ * and the release preview so there is exactly one staging implementation: a private
+ * temporary file, an atomic rename, mode 600, a reuse shortcut for bytes already
+ * on disk, and removal by the caller on a later refusal.
+ * @param {{archive: Buffer, version: string, sha256: string, policy: object,
+ *   stagingDir: string, now: () => number, warn?: (message: string) => void}} input
+ * @returns {Promise<{path: string, filename: string, reused: boolean}>}
+ */
+async function stageRemoteArchive(input) {
+  const { archive, version, sha256, policy, stagingDir } = input
+  const now = input.now ?? (() => Date.now())
+  const filename = stagedArchiveName(version, sha256)
+  await ensureStagingDir(stagingDir)
+  await cleanStaleTempFiles(stagingDir, now(), input.warn)
+  const staged = join(stagingDir, filename)
+  const reused = await stagedDigestMatches(staged, sha256, policy.maxBytes)
+  if (reused) return { path: staged, filename, reused: true }
+  const temp = join(stagingDir, `.part-${randomBytes(6).toString('hex')}.tmp`)
+  let handle
+  try {
+    handle = await open(temp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL
+      | (fsConstants.O_NOFOLLOW ?? 0), 0o600)
+    await handle.writeFile(archive)
+  } catch (error) {
+    if (error instanceof PreviewRefusal) throw error
+    throw new PreviewRefusal(503, 'staging-unavailable', 'the staging directory is not writable')
+  } finally {
+    await handle?.close?.()
+  }
+  try {
+    await chmod(temp, 0o600)
+    await rename(temp, staged)
+  } catch {
+    await rm(temp, { force: true }).catch(() => {})
+    throw new PreviewRefusal(503, 'staging-unavailable', 'the staged archive could not be put in place')
+  }
+  return { path: staged, filename, reused: false }
+}
+
+/**
+ * Download one remote address with the unchanged archive rules: https, default
+ * port, no access information, allow-listed host, allow-listed repository for a
+ * github.com address, at most REMOTE_MAX_REDIRECTS hops each re-validated the same
+ * way, a hard byte cap, a hard deadline, and the same stable refusals. This is the
+ * only download path in the file; the archive preview and the release preview both
+ * use it, so a bound cannot drift between them.
+ * @param {string} rawUrl
+ * @param {object} policy
+ * @param {Function} transport
+ * @param {Function} lookup
+ * @param {{maxBytes?: number, requireArchiveName?: boolean, missingCode?: string,
+ *   missingStatus?: number, tooLargeCode?: string}} opts
+ * @returns {Promise<{buffer: Buffer, host: string, path: string}>}
+ */
+async function fetchRemoteArchiveBytes(rawUrl, policy, transport, lookup, opts = {}) {
+  const maxBytes = typeof opts.maxBytes === 'number' ? opts.maxBytes : policy.maxBytes
+  const shape = {}
+  if (Array.isArray(policy.repos)) shape.repos = policy.repos
+  if (opts.requireArchiveName === false) shape.requireArchiveName = false
+  let current = classifyRemoteUrl(rawUrl, { hosts: policy.hosts, ...shape })
   let response
   for (let hop = 0; ; hop += 1) {
     let answer
     try {
       answer = await transport({
         href: current.href,
-        maxBytes: policy.maxBytes,
+        maxBytes,
         timeoutMs: policy.timeoutMs,
-        ...lookup === undefined ? {} : { lookup },
+        ...(lookup === undefined ? {} : { lookup }),
       })
     } catch (error) {
-      throw remoteRefusal(error)
+      const refusal = remoteRefusal(error)
+      if (refusal.code === 'too-large' && typeof opts.tooLargeCode === 'string') {
+        throw new PreviewRefusal(413, opts.tooLargeCode, 'the checksum manifest is larger than this plugin will read')
+      }
+      throw refusal
     }
     const status = Number(answer?.status ?? 0)
     if (status >= 300 && status < 400) {
@@ -3697,7 +4689,7 @@ export async function previewRemoteUpdate(rawUrl, currentVersion, options) {
       } catch {
         throw new PreviewRefusal(502, 'remote-unreachable', 'the remote redirect was unusable')
       }
-      current = classifyRemoteUrl(next, { hosts: policy.hosts, isRedirect: true })
+      current = classifyRemoteUrl(next, { hosts: policy.hosts, isRedirect: true, ...shape })
       continue
     }
     response = answer
@@ -3705,7 +4697,7 @@ export async function previewRemoteUpdate(rawUrl, currentVersion, options) {
   }
   const status = Number(response?.status ?? 0)
   if (status === 404 || status === 410) {
-    throw new PreviewRefusal(404, 'remote-not-found', 'the remote archive was not found')
+    throw new PreviewRefusal(opts.missingStatus ?? 404, opts.missingCode ?? 'remote-not-found', 'the remote archive was not found')
   }
   if (status >= 400) {
     throw new PreviewRefusal(502, 'remote-unreachable', 'the remote host did not return the archive')
@@ -3713,66 +4705,375 @@ export async function previewRemoteUpdate(rawUrl, currentVersion, options) {
   if (status < 200 || status >= 300) {
     throw new PreviewRefusal(422, 'invalid-archive', 'the remote host did not return an archive')
   }
-  const archive = Buffer.isBuffer(response.body) ? response.body : Buffer.alloc(0)
-  if (archive.length === 0) throw new PreviewRefusal(422, 'invalid-archive', 'the downloaded archive is empty')
-  if (archive.length > policy.maxBytes) {
-    throw new PreviewRefusal(413, 'too-large', 'the remote archive is larger than the configured limit')
+  const buffer = Buffer.isBuffer(response.body) ? response.body : Buffer.alloc(0)
+  if (buffer.length === 0) throw new PreviewRefusal(422, 'invalid-archive', 'the downloaded archive is empty')
+  if (buffer.length > maxBytes) {
+    throw new PreviewRefusal(413, opts.tooLargeCode ?? 'too-large', 'the remote archive is larger than the configured limit')
   }
+  return { buffer, host: current.host, path: current.path }
+}
+
+/**
+ * Preview one release of one allow-listed repository.
+ *
+ * The archive is named by the tag, not by the caller: this function derives
+ * `local-dsh-model-usage-<tag version>.tgz` and the release address of that file
+ * from the confirmed repo plus the confirmed tag, and refuses a published pointer
+ * that disagrees with them. Order is cheap to expensive and every step is before
+ * any write: repo grammar, repo allow-list, tag grammar, one fixed-shape API read,
+ * release identity, strictly-newer, the tiny `SHA256SUMS.txt` sidecar, the archive,
+ * the digest comparison, the manifest identity, and only then staging with the
+ * unchanged local validator. A refusal after staging removes the staged file.
+ *
+ * The sidecar is required by default. GitHub's own `assets[].digest`, when the
+ * release carries one, is compared as well: two attestations of a published file
+ * that disagree with the bytes are a refusal, not a choice.
+ *
+ * @param {string} rawRepo - the source as named by the caller.
+ * @param {string} rawTag - the release tag the user selected.
+ * @param {string} currentVersion - the running package version.
+ * @param {{policy?: object, config?: object, env?: object, stagingDir: string,
+ *   transport?: Function, resolveRecords?: Function, now?: () => number,
+ *   allowProxy?: boolean, warn?: (message: string) => void}} options
+ * @returns {Promise<{spec: string, name: string, version: string, source: object,
+ *   archive: object, digest: {computed: string, api: string|null, sums: string,
+ *   basis: 'sums'|'sums+api'}}>}
+ */
+export async function previewGitHubRelease(rawRepo, rawTag, currentVersion, options) {
+  const policy = options?.policy ?? normalizeRemoteConfig(options?.config, options?.env)
+  if (policy.proxyConfigured && options?.allowProxy !== true) {
+    throw new PreviewRefusal(502, 'proxy-unsupported', 'a proxy is configured on this host; the remote check does not bypass it')
+  }
+  if (!Array.isArray(policy.hosts) || policy.hosts.length === 0) {
+    throw new PreviewRefusal(503, 'remote-disabled', 'no remote host is configured for update previews')
+  }
+  const stagingDir = options?.stagingDir
+  if (typeof stagingDir !== 'string' || stagingDir.length === 0) {
+    throw new PreviewRefusal(503, 'staging-unavailable', 'the staging directory is not configured')
+  }
+  const repo = normalizeRepoSlug(rawRepo)
+  if (!policy.repos.includes(repo)) {
+    throw new PreviewRefusal(403, 'repo-not-allowed', 'that repository is not on the configured remote target allowlist')
+  }
+  const { tag, version } = normalizeReleaseTag(rawTag)
+  const transport = options?.transport ?? httpsTransport
+  const lookup = makeGuardedLookup(options?.resolveRecords ?? resolveAllowedRecords)
+  const answer = await fetchGitHubApi({
+    repo,
+    target: { kind: 'tag', tag },
+    policy,
+    transport,
+    ...(lookup === undefined ? {} : { lookup }),
+    warn: options?.warn,
+  })
+  const release = answer.json
+  if (release === null || typeof release !== 'object' || Array.isArray(release)) {
+    throw new PreviewRefusal(422, 'releases-malformed', 'the release API did not return one release object')
+  }
+  if (releaseText(release.tag_name, RELEASES_TAG_LIMIT) !== tag) {
+    throw new PreviewRefusal(422, 'release-tag-mismatch', 'the release at that tag is not the release the API described')
+  }
+  const rawAssets = Array.isArray(release.assets) ? release.assets : []
+  const assets = rawAssets.slice(0, RELEASES_MAX_ASSETS)
+  const expectedName = releaseArchiveName(version)
+  const named = assets.find((entry) => releaseText(entry?.name, RELEASES_TEXT_LIMIT) === expectedName)
+  if (named === undefined) {
+    const code = assets.some((entry) => TARBALL_NAME.test(String(entry?.name ?? ''))) ? 'asset-name-mismatch' : 'no-tgz-asset'
+    throw new PreviewRefusal(422, code, `that release publishes no ${expectedName} asset`)
+  }
+  if (releaseText(named.state, 32) !== 'uploaded') {
+    throw new PreviewRefusal(422, 'asset-state-not-uploaded', 'that release asset is not finished uploading')
+  }
+  assertAssetUrl(named.browser_download_url, repo, tag, expectedName)
+  const sumsAsset = assets.find((entry) => releaseText(entry?.name, RELEASES_TEXT_LIMIT) === RELEASE_SUMS_ASSET_NAME)
+  if (sumsAsset === undefined) {
+    throw new PreviewRefusal(422, 'sums-missing', 'that release publishes no checksum manifest, so nothing verifies its archive')
+  }
+  if (releaseText(sumsAsset.state, 32) !== 'uploaded') {
+    throw new PreviewRefusal(422, 'asset-state-not-uploaded', 'that release asset is not finished uploading')
+  }
+  assertAssetUrl(sumsAsset.browser_download_url, repo, tag, RELEASE_SUMS_ASSET_NAME)
+  const target = parseSemver(version)
+  const current = parseSemver(currentVersion)
+  if (target === undefined || current === undefined || compareSemver(target, current) <= 0) {
+    throw new PreviewRefusal(422, 'not-newer', `archive version must be newer than the running ${String(currentVersion)}`)
+  }
+  const apiDigest = apiDigestOf(named)
+  // An operator digest pin is a precondition of every remote download in this
+  // plugin, not only of the pasted-address route: where a version is pinned, the
+  // release preview refuses as soon as an attestation disagrees with the pin, so a
+  // known-wrong archive is never fetched either.
+  const pin = typeof policy.pins?.[version] === 'string' ? policy.pins[version] : null
+  if (pin !== null && apiDigest !== null && apiDigest !== pin) {
+    throw new PreviewRefusal(422, 'digest-mismatch', 'the digest GitHub published for that asset does not match the digest pinned for that version')
+  }
+  const sums = await fetchRemoteArchiveBytes(composedAssetUrl(repo, tag, RELEASE_SUMS_ASSET_NAME), policy, transport, lookup, {
+    maxBytes: RELEASES_SUMS_MAX_BYTES,
+    requireArchiveName: false,
+    missingCode: 'sums-missing',
+    missingStatus: 422,
+    tooLargeCode: 'sums-too-large',
+  })
+  const sumsText = decodeSumsText(sums.buffer)
+  const sumsDigest = expectedDigestOf(sumsText, expectedName)
+  if (typeof sumsDigest !== 'string') {
+    throw new PreviewRefusal(422, 'sums-entry-missing', 'that checksum manifest records no entry for the release archive')
+  }
+  if (pin !== null && sumsDigest !== pin) {
+    throw new PreviewRefusal(422, 'digest-mismatch', 'the checksum manifest of that release does not match the digest pinned for that version')
+  }
+  const downloaded = await fetchRemoteArchiveBytes(composedAssetUrl(repo, tag, expectedName), policy, transport, lookup, {})
+  const archive = downloaded.buffer
   const sha256 = createHash('sha256').update(archive).digest('hex')
-  // Read the manifest once to learn the version the staged name is built from;
-  // the authoritative decision is still the on-disk validation below.
-  const manifest = await readArchiveManifest(archive)
-  if (manifest.name !== LOCAL_UPDATE_PACKAGE) {
-    throw new PreviewRefusal(422, 'wrong-package', `archive package must be ${LOCAL_UPDATE_PACKAGE}`)
+  if (sha256 !== sumsDigest) {
+    throw new PreviewRefusal(422, 'digest-mismatch', 'the archive digest does not match that release checksum manifest')
   }
-  if (!isValidSemver(manifest.version)) {
-    throw new PreviewRefusal(422, 'invalid-version', 'archive package version must be valid SemVer')
+  if (apiDigest !== null && apiDigest !== sha256) {
+    throw new PreviewRefusal(422, 'digest-mismatch', 'the archive digest does not match the digest GitHub published for that asset')
   }
-  const pin = policy.pins?.[manifest.version]
-  if (typeof pin === 'string' && pin !== sha256) {
+  if (pin !== null && sha256 !== pin) {
     throw new PreviewRefusal(422, 'digest-mismatch', 'the archive digest does not match the digest pinned for that version')
   }
-  const filename = stagedArchiveName(manifest.version, sha256)
-  await ensureStagingDir(stagingDir)
-  await cleanStaleTempFiles(stagingDir, now(), warn)
-  const staged = join(stagingDir, filename)
-  let reused = await stagedDigestMatches(staged, sha256, policy.maxBytes)
-  if (!reused) {
-    const temp = join(stagingDir, `.part-${randomBytes(6).toString('hex')}.tmp`)
-    let handle
-    try {
-      handle = await open(temp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL
-        | (fsConstants.O_NOFOLLOW ?? 0), 0o600)
-      await handle.writeFile(archive)
-    } catch (error) {
-      if (error instanceof PreviewRefusal) throw error
-      throw new PreviewRefusal(503, 'staging-unavailable', 'the staging directory is not writable')
-    } finally {
-      await handle?.close?.()
-    }
-    try {
-      await chmod(temp, 0o600)
-      await rename(temp, staged)
-    } catch {
-      await rm(temp, { force: true }).catch(() => {})
-      throw new PreviewRefusal(503, 'staging-unavailable', 'the staged archive could not be put in place')
-    }
+  const manifest = await readArchiveManifest(archive)
+  const identity = validateArchiveIdentity(manifest, currentVersion)
+  if (identity.version !== version) {
+    throw new PreviewRefusal(422, 'version-mismatch', 'the archive inside that release is not the version its tag names')
   }
-  // Same-package, valid SemVer, declared bundle, strictly newer — re-read from
-  // disk, exactly as the local preview route validates a caller-named archive.
+  const staged = await stageRemoteArchive({
+    archive,
+    version,
+    sha256,
+    policy,
+    stagingDir,
+    now: options?.now,
+    warn: options?.warn,
+  })
   let verified
   try {
-    verified = await inspectLocalUpdateArchive(staged, currentVersion)
+    verified = await inspectLocalUpdateArchive(staged.path, currentVersion)
   } catch (error) {
-    await rm(staged, { force: true }).catch(() => {})
+    await rm(staged.path, { force: true }).catch(() => {})
     throw error
   }
   return {
     spec: verified.spec,
     name: verified.name,
     version: verified.version,
-    source: { kind: REMOTE_UPDATE_SOURCE_KIND, host: current.host, path: current.path },
-    archive: { filename, bytes: archive.length, sha256, reused },
+    source: { kind: REPO_SOURCE_KIND, host: GITHUB_RELEASE_HOST, repo, tag, path: downloaded.path },
+    archive: { filename: staged.filename, bytes: archive.length, sha256, reused: staged.reused },
+    digest: { computed: sha256, api: apiDigest, sums: sumsDigest, basis: apiDigest === null ? 'sums' : 'sums+api' },
+  }
+}
+
+/**
+ * The shared JSON body reader for the two new routes: same 4 KiB cap, same
+ * single-object rule, and an exact key set rather than a key count, so an extra
+ * field is a refusal instead of a silently ignored instruction. `page` is the one
+ * optional key.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {...string} allowed
+ * @returns {Promise<object>}
+ */
+async function readPreviewJson(req, ...allowed) {
+  const declared = req.headers?.['content-length']
+  if (declared !== undefined && Number(declared) > PREVIEW_BODY_LIMIT) {
+    throw new PreviewRefusal(413, 'too-large', 'request body is too large')
+  }
+  if (typeof req[Symbol.asyncIterator] !== 'function') {
+    throw new PreviewRefusal(400, 'invalid-request', 'request body is unreadable')
+  }
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += bytes.length
+    if (total > PREVIEW_BODY_LIMIT) throw new PreviewRefusal(413, 'too-large', 'request body is too large')
+    chunks.push(bytes)
+  }
+  if (total === 0) throw new PreviewRefusal(400, 'invalid-request', 'request body must not be empty')
+  let parsed
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new PreviewRefusal(400, 'invalid-request', 'request body must be valid JSON')
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new PreviewRefusal(400, 'invalid-request', 'request body must be a single JSON object')
+  }
+  const keys = Object.keys(parsed)
+  const optional = ['page']
+  if (keys.some((key) => !allowed.includes(key) && !optional.includes(key))) {
+    throw new PreviewRefusal(400, 'invalid-request', `request body must hold only ${allowed.join(', ')}`)
+  }
+  if (allowed.some((key) => !keys.includes(key))) {
+    throw new PreviewRefusal(400, 'invalid-request', `request body must hold ${allowed.join(', ')}`)
+  }
+  return parsed
+}
+
+/**
+ * Read a releases-route body: a repo string, plus an optional plain page number.
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {Promise<{repo: string, page?: number}>}
+ */
+async function readReleasesBody(req) {
+  const parsed = await readPreviewJson(req, 'repo')
+  if (typeof parsed.repo !== 'string') {
+    throw new PreviewRefusal(400, 'invalid-request', 'request body must carry a repo string')
+  }
+  const page = parsed.page
+  if (page !== undefined && !Number.isInteger(page) && !(typeof page === 'string' && /^\d{1,4}$/.test(page))) {
+    throw new PreviewRefusal(400, 'page-invalid', 'the page must be a plain integer')
+  }
+  return { repo: parsed.repo, ...(page === undefined ? {} : { page: Number(page) }) }
+}
+
+/**
+ * Read a release-preview body: exactly { repo, tag }.
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {Promise<{repo: string, tag: string}>}
+ */
+async function readReleasePreviewBody(req) {
+  const parsed = await readPreviewJson(req, 'repo', 'tag')
+  if (typeof parsed.repo !== 'string' || typeof parsed.tag !== 'string') {
+    throw new PreviewRefusal(400, 'invalid-request', 'request body must be exactly { repo: string, tag: string }')
+  }
+  return { repo: parsed.repo, tag: parsed.tag }
+}
+
+/**
+ * The gate order both new routes share, so they can never disagree: owner fence,
+ * method, content type, the operator switch, the proxy refusal, the running
+ * version, then one-in-flight. Every one of these is decided before a byte of the
+ * body is read and long before a socket opens, which is why a disabled or refused
+ * request cannot be described as a failed network attempt.
+ * @param {object} ctx
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
+ * @param {{config?: object, env?: object, gate?: {busy: boolean},
+ *   currentVersion?: string}} options
+ * @returns {Promise<{policy: object, gate: object} | null>} null when answered.
+ */
+async function remoteReleaseGate(ctx, req, res, peer, options) {
+  if (!ownerFence(res, peer)) return null
+  if (req.method !== 'POST') {
+    res.statusCode = 405
+    res.setHeader('Allow', 'POST')
+    res.end()
+    return null
+  }
+  const contentType = req.headers?.['content-type']
+  if (typeof contentType !== 'string' || !/^application\/json(?:\s*;|$)/i.test(contentType)) {
+    sendPreviewJson(res, 415, { error: 'unsupported-media-type', message: 'Content-Type must be application/json' })
+    return null
+  }
+  const policy = normalizeRemoteConfig(options.config, options.env)
+  if (!policy.enabled) {
+    sendPreviewJson(res, 503, { error: 'remote-disabled', message: 'remote update preview is not enabled on this host' })
+    return null
+  }
+  if (policy.proxyConfigured) {
+    sendPreviewJson(res, 502, { error: 'proxy-unsupported', message: 'a proxy is configured on this host, and this plugin does not bypass it' })
+    return null
+  }
+  if (options.currentVersion === undefined) {
+    throw new PreviewRefusal(500, 'remote-failed', 'cannot determine the running package version')
+  }
+  const gate = options.gate ?? { busy: false }
+  if (gate.busy) {
+    sendPreviewJson(res, 409, { error: 'busy', message: 'another remote check is already running' })
+    return null
+  }
+  return { policy, gate }
+}
+
+/** One refusal body: { error, message }, plus the wait for a rate limit. */
+function releaseRefusal(res, error, fallbackCode, fallbackMessage) {
+  if (!(error instanceof PreviewRefusal)) {
+    sendPreviewJson(res, 500, { error: fallbackCode, message: fallbackMessage })
+    return
+  }
+  const body = { error: error.code, message: error.message }
+  if (error.code === 'rate-limited') {
+    body.retryAfterSeconds = error.retryAfterSeconds ?? null
+    body.resetAt = error.resetAt ?? null
+  }
+  sendPreviewJson(res, error.status, body)
+}
+
+/**
+ * Answer one repository listing POST: the explicit Check of one repo row, and the
+ * only thing a Check of that row does.
+ * @param {object} ctx
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
+ * @param {{config?: object, env?: object, currentVersion?: string, gate?: object}} options
+ */
+async function handleRemoteReleases(ctx, req, res, peer, options) {
+  const opened = await remoteReleaseGate(ctx, req, res, peer, options)
+  if (opened === null) return
+  const { policy, gate } = opened
+  try {
+    const body = await readReleasesBody(req)
+    gate.busy = true
+    try {
+      const result = await listGitHubReleases(body.repo, {
+        ...(body.page === undefined ? {} : { page: body.page }),
+        policy,
+        currentVersion: options.currentVersion,
+        warn: (message) => {
+          try {
+            ctx.logger?.warn?.(`model-usage: remote release listing: ${message}`)
+          } catch {
+            // Diagnostics never turn into a route failure.
+          }
+        },
+      })
+      sendPreviewJson(res, 200, result)
+    } finally {
+      gate.busy = false
+    }
+  } catch (error) {
+    releaseRefusal(res, error, 'releases-failed', 'remote release listing failed')
+  }
+}
+
+/**
+ * Answer one release preview POST: the explicit selection of one listed release.
+ * @param {object} ctx
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
+ * @param {{config?: object, env?: object, currentVersion?: string, stagingDir?: string,
+ *   gate?: object}} options
+ */
+async function handleRemoteReleasePreview(ctx, req, res, peer, options) {
+  const opened = await remoteReleaseGate(ctx, req, res, peer, options)
+  if (opened === null) return
+  const { policy, gate } = opened
+  try {
+    const body = await readReleasePreviewBody(req)
+    gate.busy = true
+    try {
+      const result = await previewGitHubRelease(body.repo, body.tag, options.currentVersion, {
+        policy,
+        stagingDir: options.stagingDir,
+        warn: (message) => {
+          try {
+            ctx.logger?.warn?.(`model-usage: remote release preview: ${message}`)
+          } catch {
+            // Diagnostics never turn into a route failure.
+          }
+        },
+      })
+      sendPreviewJson(res, 200, result)
+    } finally {
+      gate.busy = false
+    }
+  } catch (error) {
+    releaseRefusal(res, error, 'remote-failed', 'remote release preview failed')
   }
 }
 
@@ -3814,23 +5115,19 @@ async function readRemoteBody(req) {
 }
 
 /**
- * Answer one remote-preview POST. The connection trust fence runs before the
+ * Answer one remote-preview POST. The owner fence runs before the
  * method, body, configuration and any network work; the download is bounded,
  * read-only into a private directory, and nothing is installed here.
  * @param {object} ctx - Cordis plugin context.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
  * @param {{config?: object, env?: object, currentVersion?: string,
  *   stagingDir?: string, gate?: {busy: boolean}, transport?: Function,
  *   resolveRecords?: Function, now?: () => number}} options
  */
-async function handleRemoteUpdatePreview(ctx, req, res, options) {
-  const rejection = ctx.connection.requestRejection(req)
-  if (rejection !== undefined) {
-    res.statusCode = rejection
-    res.end()
-    return
-  }
+async function handleRemoteUpdatePreview(ctx, req, res, peer, options) {
+  if (!ownerFence(res, peer)) return
   if (req.method !== 'POST') {
     res.statusCode = 405
     res.setHeader('Allow', 'POST')
@@ -3896,15 +5193,11 @@ async function handleRemoteUpdatePreview(ctx, req, res, options) {
  * @param {object} ctx - Cordis plugin context.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
+ * @param {{ principal?: { kind?: string } } | undefined} peer - admitted Peer.
  * @param {{config?: object, env?: object}} options
  */
-async function handleRemoteUpdateStatus(ctx, req, res, options) {
-  const rejection = ctx.connection.requestRejection(req)
-  if (rejection !== undefined) {
-    res.statusCode = rejection
-    res.end()
-    return
-  }
+async function handleRemoteUpdateStatus(ctx, req, res, peer, options) {
+  if (!ownerFence(res, peer)) return
   if (req.method !== 'GET') {
     res.statusCode = 405
     res.setHeader('Allow', 'GET')
@@ -3914,13 +5207,27 @@ async function handleRemoteUpdateStatus(ctx, req, res, options) {
   const policy = normalizeRemoteConfig(options.config, options.env)
   const reason = !policy.enabled ? 'disabled'
     : policy.hosts.length === 0 ? 'no-hosts'
-      : policy.proxyConfigured ? 'proxy-unsupported' : null
+      : policy.repos.length === 0 ? 'no-repos'
+        : policy.proxyConfigured ? 'proxy-unsupported' : null
   sendPreviewJson(res, 200, {
     enabled: policy.enabled && reason === null,
     reason,
     hosts: policy.hosts,
     maxBytes: policy.maxBytes,
     timeoutMs: policy.timeoutMs,
+    repos: policy.repos,
+    releasePaths: [
+      `/repos/{owner}/{repo}/releases`,
+      `/repos/{owner}/{repo}/releases/tags/{tag}`,
+    ],
+    releaseLimits: {
+      maxPages: RELEASES_MAX_PAGES,
+      perPage: RELEASES_PER_PAGE,
+      maxRows: RELEASES_MAX_ROWS,
+      maxAssets: RELEASES_MAX_ASSETS,
+      apiMaxBytes: RELEASES_API_MAX_BYTES,
+      sumsMaxBytes: RELEASES_SUMS_MAX_BYTES,
+    },
   })
 }
 
@@ -3970,17 +5277,15 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    // The carrier admits before dispatch (Host/Origin trust + authentication) and
+    // hands the handler its Peer; the fence below only proves owner provenance.
+    auth: 'required',
     path: SUMMARY_PATH,
-    handler: async (req, res) => {
-      // Exact routes bypass the /api prefix bridge, so the connection trust
-      // fence is applied here first: undefined means authenticated, and 401
-      // or 403 is returned verbatim (shipped open-in-app route pattern).
-      const rejection = ctx.connection.requestRejection(req)
-      if (rejection !== undefined) {
-        res.statusCode = rejection
-        res.end()
-        return
-      }
+    handler: async (req, res, peer) => {
+      // Exact routes bypass the /api prefix bridge, so the owner fence is applied
+      // here first: an owner Peer proceeds, anything else is answered and returns
+      // (the shipped open-in-app route pattern).
+      if (!ownerFence(res, peer)) return
       if (req.method !== 'GET') {
         res.statusCode = 405
         res.setHeader('Allow', 'GET')
@@ -3991,7 +5296,7 @@ export async function apply(ctx, config) {
         await sendSummary(req, res, ledger)
       } catch (error) {
         // Reading or aggregating failed after the fence and method checks;
-        // answer plainly instead of crashing the connection handler.
+        // answer plainly instead of crashing the request handler.
         res.statusCode = 500
         res.end(`summary failed: ${error?.message ?? error}`)
       }
@@ -4000,14 +5305,16 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    auth: 'required',
     path: LOCAL_UPDATE_PREVIEW_PATH,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       // Same fence as the summary route; this exact route never reaches the
-      // /api bridge. 401/403 is returned verbatim before method or body work.
+      // /api bridge. A caller that is not the admitted owner is answered here, with
+      // `{ error, message }` JSON, before any method, body or archive work.
       // The preview may name only an archive inside one of the SAME roots the listing
       // accepts, in the version-directory layout, with a matching SHA256SUMS.txt entry —
       // and those roots are derived once per activation, never from the request.
-      await handleLocalUpdatePreview(ctx, req, res, currentVersion, {
+      await handleLocalUpdatePreview(ctx, req, res, peer, currentVersion, {
         config,
         allowedRoots: localRoots,
         warn: (message) => {
@@ -4023,23 +5330,25 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    auth: 'required',
     path: LOCAL_UPDATE_LATEST_PATH,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       // 0.2.11: retired. Fence first, then a flat 410 — this path performs no
       // filesystem work at all, so no caller can wake the implicit scan.
-      await handleLocalUpdateLatest(ctx, req, res)
+      await handleLocalUpdateLatest(ctx, req, res, peer)
     },
   }), `model-usage: GET ${LOCAL_UPDATE_LATEST_PATH} (retired)`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    auth: 'required',
     path: LOCAL_UPDATE_METADATA_PATH,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       // Fence first, like every other exact route. This one answers the
       // current-version context without touching an artifact directory: a page
       // needs `currentVersion` and the permitted roots before it can offer an
       // explicit source, and that must not cost a scan.
-      await handleLocalUpdateMetadata(ctx, req, res, {
+      await handleLocalUpdateMetadata(ctx, req, res, peer, {
         config,
         currentVersion,
         allowedRoots: localRoots,
@@ -4056,15 +5365,16 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    auth: 'required',
     path: LOCAL_UPDATE_VERSIONS_PATH,
-    handler: async (req, res) => {
+    handler: async (req, res, peer) => {
       // Fence first, exactly as every other route. 0.2.11 has no default root:
       // the listing answers only for a `dir` the caller named explicitly AND
       // that this host derived for itself, and a refusal costs no filesystem
       // call. The listing is advisory and read-only; it reports what this Host
       // verified, and the official plugin remove/add path is the only way to
       // switch releases.
-      await handleLocalUpdateVersions(ctx, req, res, {
+      await handleLocalUpdateVersions(ctx, req, res, peer, {
         config,
         currentVersion,
         allowedRoots: localRoots,
@@ -4094,9 +5404,10 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    auth: 'required',
     path: REMOTE_UPDATE_PREVIEW_PATH,
-    handler: async (req, res) => {
-      await handleRemoteUpdatePreview(ctx, req, res, {
+    handler: async (req, res, peer) => {
+      await handleRemoteUpdatePreview(ctx, req, res, peer, {
         config,
         env: process.env,
         currentVersion,
@@ -4109,11 +5420,46 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    auth: 'required',
     path: REMOTE_UPDATE_STATUS_PATH,
-    handler: async (req, res) => {
-      await handleRemoteUpdateStatus(ctx, req, res, { config, env: process.env })
+    handler: async (req, res, peer) => {
+      await handleRemoteUpdateStatus(ctx, req, res, peer, { config, env: process.env })
     },
   }), `model-usage: GET ${REMOTE_UPDATE_STATUS_PATH}`)
+
+  // 0.2.13: the repository half of the same off-by-default facility. Both routes
+  // share the remote gate, so one check is in flight across all three of them, and
+  // neither ever installs: the listing is metadata only, and the preview stages an
+  // archive this Host verified itself and hands back the file: spec for the page to
+  // confirm. No production handler here receives a socket override of its own.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    auth: 'required',
+    path: REMOTE_RELEASES_PATH,
+    handler: async (req, res, peer) => {
+      await handleRemoteReleases(ctx, req, res, peer, {
+        config,
+        env: process.env,
+        currentVersion,
+        gate: remoteGate,
+      })
+    },
+  }), `model-usage: POST ${REMOTE_RELEASES_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    auth: 'required',
+    path: REMOTE_RELEASE_PREVIEW_PATH,
+    handler: async (req, res, peer) => {
+      await handleRemoteReleasePreview(ctx, req, res, peer, {
+        config,
+        env: process.env,
+        currentVersion,
+        stagingDir: remoteStagingDir,
+        gate: remoteGate,
+      })
+    },
+  }), `model-usage: POST ${REMOTE_RELEASE_PREVIEW_PATH}`)
 }
 
 /**

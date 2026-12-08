@@ -24,8 +24,8 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 import {
-  DIST_CLIENT, DIST_HOST, evaluateClientBundle, loadHost, makeFakeCtx,
-  materializeFactory, mockReq, mockRes, parseJson, tempDshHome, TMP_ROOT,
+  DIST_CLIENT, DIST_HOST, evaluateClientBundle, expectOwnerRefusal, GUEST_PEER, loadHost,
+  makeFakeCtx, materializeFactory, mockReq, mockRes, parseJson, tempDshHome, TMP_ROOT,
 } from './helpers.mjs'
 import { NEXT_VERSION, PACKAGE_VERSION } from './artifacts-paths.mjs'
 
@@ -212,19 +212,30 @@ test('host preview: POST-only, auth-first, exact success/error contract, no side
     throw new Error(`not-newer (${PACKAGE_VERSION} is not newer than the running ${PACKAGE_VERSION}): ${res.statusCode} ${String(res.body)}`)
   }
 
-  // Auth runs before the body: the iterator must not be read on a rejection.
-  for (const rejection of [403, 401]) {
-    let reads = 0
-    const gated = makeFakeCtx({ connection: { requestRejection: () => rejection } })
-    await mod.apply(gated, {})
-    const gatedRoute = routeFor(gated, PREVIEW_PATH)
-    const gatedRes = mockRes()
-    await gatedRoute.handler(makePreviewReq({ path: archive }, { onRead: () => { reads += 1 } }), gatedRes)
-    if (gatedRes.statusCode !== rejection) throw new Error(`auth ${rejection}: ${gatedRes.statusCode}`)
-    if (gatedRes.body !== null && gatedRes.body !== undefined && String(gatedRes.body).length > 0) {
-      throw new Error(`auth ${rejection} must be empty`)
+  // Auth runs before the body: the iterator must not be read on a refusal. 0.2.14 moves the
+  // unauthenticated case to the carrier (a `required` route is never invoked without an admitted
+  // peer, and the carrier answers 503), while the handler still owes a fail-closed 403 for a
+  // missing peer and for a non-owner principal. All three must cost zero body reads.
+  {
+    const unadmitted = makeFakeCtx({ peer: 'none' })
+    await mod.apply(unadmitted, {})
+    let carrierReads = 0
+    const carrierRes = mockRes()
+    await routeFor(unadmitted, PREVIEW_PATH).handler(
+      makePreviewReq({ path: archive }, { onRead: () => { carrierReads += 1 } }), carrierRes)
+    if (carrierRes.statusCode !== 503) throw new Error(`unadmitted preview: ${carrierRes.statusCode}`)
+    if (carrierReads !== 0) throw new Error('an unadmitted preview read the request body')
+
+    const fencedCtx = makeFakeCtx()
+    await mod.apply(fencedCtx, {})
+    const fencedRoute = routeFor(fencedCtx, PREVIEW_PATH)
+    for (const [label, peer] of [['missing peer', undefined], ['non-owner principal', GUEST_PEER]]) {
+      let reads = 0
+      const gatedRes = mockRes()
+      await fencedRoute.rawHandler(makePreviewReq({ path: archive }, { onRead: () => { reads += 1 } }), gatedRes, peer)
+      expectOwnerRefusal(gatedRes, `preview ${label}`)
+      if (reads !== 0) throw new Error(`preview ${label} read the request body`)
     }
-    if (reads !== 0) throw new Error(`auth ${rejection} read the request body`)
   }
 
   // The 0.2.3 target itself is accepted when the running version is 0.2.2.

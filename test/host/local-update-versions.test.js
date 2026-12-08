@@ -12,6 +12,10 @@
  * Every archive is generated in a temporary directory. No real package,
  * profile, service, registry, or ledger is touched, and nothing is installed.
  *
+ * Trust is the 0.2.14 shape: every route declares `auth: 'required'`, the carrier admits the
+ * request and hands over its Peer, and the fence refuses a caller that is not the owner
+ * before the method check, before `dir` validation, and before a single stat.
+ *
  * @module usage-host/test/host/local-update-versions
  */
 
@@ -32,7 +36,7 @@ import {
   LOCAL_UPDATE_PREVIEW_PATH,
   LOCAL_UPDATE_VERSIONS_PATH,
   REMOTE_UPDATE_PREVIEW_PATH,
-  REMOTE_UPDATE_STATUS_PATH,
+  REMOTE_UPDATE_STATUS_PATH, REMOTE_RELEASES_PATH, REMOTE_RELEASE_PREVIEW_PATH,
   SUMMARY_PATH,
   UPDATE_SOURCE_KIND,
   apply,
@@ -40,6 +44,8 @@ import {
   previewLocalUpdate,
   versionsLocalUpdate,
 } from '../../src/host/index.js'
+
+import { OWNER_PEER, REFUSALS, RouteFakeCtx, assertFenceRefused, assertRouteDeclaredProtected } from './route-harness.js'
 
 // The running version comes from the assembled package, exactly as `apply`
 // reads it, so the fixtures never hard-code a release number.
@@ -51,38 +57,19 @@ const HIGHER_VERSION = `${MAJOR}.${MINOR + 1}.0`
 
 const ARCHIVE_NAME = version => `local-dsh-model-usage-${version}.tgz`
 
-class FakeCtx {
+// The shared 0.2.14 carrier adapter. The listing must never reach the installer, the plugin
+// manager, or an authentication service: `tripwires` makes any such read fail loudly, and the
+// adapter supplies no `connection` at all, so a route that tried to re-admit its own request
+// throws instead of quietly passing.
+const FakeCtx = class extends RouteFakeCtx {
   /**
-   * @param {{ rejection?: number, warnings?: string[] }} [overrides]
+   * @param {{ peer?: { principal?: { kind?: string } } | null, warnings?: string[] }} [overrides]
    */
-  constructor({ rejection = undefined, warnings = [] } = {}) {
-    this.effects = []
-    this.routes = []
-    this.rejection = rejection
-    this.warnings = warnings
-    this.logger = { warn: (message) => { this.warnings.push(String(message)) } }
-    this.connection = { requestRejection: () => this.rejection }
-    this.webServer = {
-      register: (route) => {
-        this.routes.push(route)
-        return () => {
-          const index = this.routes.indexOf(route)
-          if (index >= 0) this.routes.splice(index, 1)
-        }
-      },
-    }
-    // The listing must never reach the installer, the plugin manager, or any
-    // other service: touching them fails the test loudly.
-    this.pluginManager = new Proxy({}, {
-      get() { throw new Error('the local update listing must never touch pluginManager') },
+  constructor(options = {}) {
+    super({
+      tripwires: { pluginManager: 'the local update listing must never touch pluginManager' },
+      ...options,
     })
-  }
-
-  on() { return () => {} }
-
-  effect(factory, label) {
-    this.effects.push({ label, disposer: factory() })
-    return () => {}
   }
 }
 
@@ -137,12 +124,12 @@ function routeFor(ctx, path) {
  * Activate against a throwaway ledger directory and an explicit host-side
  * artifact root, so no test can scan the real workspace by accident.
  * @param {string} root
- * @param {{ rejection?: number, config?: Record<string, unknown>,
+ * @param {{ peer?: { principal?: { kind?: string } } | null, config?: Record<string, unknown>,
  *   warnings?: string[] }} [overrides]
  */
-async function activated(root, { rejection, config, warnings } = {}) {
+async function activated(root, { peer = OWNER_PEER, config, warnings } = {}) {
   const dataDir = await mkdtempSafe('dsh-model-usage-versions-data-')
-  const ctx = new FakeCtx({ rejection, warnings })
+  const ctx = new FakeCtx({ peer, warnings })
   await apply(ctx, { dataDir, localUpdateArtifactRoot: root, ...config })
   // 0.2.11: a listing needs an explicit `dir`, so the default request names the
   // host-side root this test configured. Tests that want a refusal override `url`.
@@ -167,14 +154,14 @@ async function versions(ctx, { method = 'GET', url = versionsUrl(ctx.artifactRoo
     body: body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body),
   })
   const res = new FakeRes()
-  await routeFor(ctx, LOCAL_UPDATE_VERSIONS_PATH).handler(req, res)
+  await ctx.dispatch(LOCAL_UPDATE_VERSIONS_PATH, req, res)
   return { req, res }
 }
 
 async function latest(ctx, { method = 'GET', url = LOCAL_UPDATE_LATEST_PATH } = {}) {
   const req = new FakeReq({ method, url })
   const res = new FakeRes()
-  await routeFor(ctx, LOCAL_UPDATE_LATEST_PATH).handler(req, res)
+  await ctx.dispatch(LOCAL_UPDATE_LATEST_PATH, req, res)
   return { req, res }
 }
 
@@ -186,7 +173,7 @@ async function preview(ctx, path) {
     body: JSON.stringify({ path }),
   })
   const res = new FakeRes()
-  await routeFor(ctx, LOCAL_UPDATE_PREVIEW_PATH).handler(req, res)
+  await ctx.dispatch(LOCAL_UPDATE_PREVIEW_PATH, req, res)
   return { req, res }
 }
 
@@ -347,16 +334,16 @@ function newerFirst(a, b) {
 // Route wiring and the trust fence
 // ---------------------------------------------------------------------------
 
-test('apply registers the seven exact routes and the listing is GET-only', async () => {
+test('apply registers the nine exact routes and the listing is GET-only', async () => {
   await withRoot(async (root) => {
     const { ctx, dataDir } = await activated(root)
     try {
-      assert.equal(ctx.routes.length, 7)
+      assert.equal(ctx.routes.length, 9)
       assert.deepEqual(
         [...ctx.routes.map(route => route.path)].sort(),
         [
           SUMMARY_PATH, LOCAL_UPDATE_PREVIEW_PATH, LOCAL_UPDATE_LATEST_PATH, LOCAL_UPDATE_METADATA_PATH,
-          LOCAL_UPDATE_VERSIONS_PATH, REMOTE_UPDATE_PREVIEW_PATH, REMOTE_UPDATE_STATUS_PATH,
+          LOCAL_UPDATE_VERSIONS_PATH, REMOTE_UPDATE_PREVIEW_PATH, REMOTE_UPDATE_STATUS_PATH, REMOTE_RELEASES_PATH, REMOTE_RELEASE_PREVIEW_PATH,
         ].sort(),
       )
       const route = routeFor(ctx, LOCAL_UPDATE_VERSIONS_PATH)
@@ -384,23 +371,42 @@ test('apply registers the seven exact routes and the listing is GET-only', async
   })
 })
 
-test('the connection fence runs before the method check and before any scan', async () => {
+test('the owner fence runs before the method check and before any scan', async () => {
   await withRoot(async (root) => {
     await writeArtifact(root, NEXT_VERSION)
-    for (const rejection of [401, 403]) {
-      const { ctx, dataDir } = await activated(root, { rejection })
+    for (const { label, peer } of REFUSALS) {
+      const { ctx, dataDir } = await activated(root, { peer })
       try {
         for (const method of ['GET', 'POST']) {
           const { req, res } = await versions(ctx, { method, body: method === 'POST' ? { root } : undefined })
-          assert.equal(res.statusCode, rejection)
-          assert.equal(res.body, undefined, 'a fenced response has no body')
-          assert.equal(res.headers.get('Allow'), undefined, 'the fence answers before 405')
-          assert.equal(req.reads, 0, 'a fenced request has its body left unread')
+          // 403 is the only refusal this plugin can produce; 401/503 are the carrier's, and
+          // an empty body here would mean the handler answered without deciding anything.
+          assertFenceRefused(res, `${label}: ${method} versions`)
+          assert.equal(res.headers.get('Allow'), undefined, `${label}: the fence answers before 405`)
+          assert.equal(req.reads, 0, `${label}: a refused request has its body left unread`)
         }
-        assert.deepEqual(ctx.warnings, [], 'a fenced request must not reach the scan')
+        // `dir` is required, so an owner with no `dir` gets 400 dir-required; a stranger must
+        // not be able to use that difference to learn the parameter contract.
+        const missing = await versions(ctx, { url: LOCAL_UPDATE_VERSIONS_PATH })
+        assertFenceRefused(missing.res, `${label}: versions with no dir`)
+        assert.deepEqual(ctx.warnings, [], `${label}: a refused request must not reach the scan`)
       } finally {
         await teardown({ ctx, dataDir })
       }
+    }
+  })
+})
+
+test('every route this plugin registers is carrier-admitted and Peer-aware', async () => {
+  await withRoot(async (root) => {
+    const { ctx, dataDir } = await activated(root)
+    try {
+      assert.equal(ctx.routes.length, 9)
+      for (const route of ctx.routes) assertRouteDeclaredProtected(route)
+      // No authentication service on the context: the fence can only read its Peer.
+      assert.equal(ctx.connection, undefined)
+    } finally {
+      await teardown({ ctx, dataDir })
     }
   })
 })
@@ -1029,8 +1035,10 @@ test('the listing never installs and never reaches the network', async () => {
       const body = json(res)
       assert.deepEqual(listed(body), [NEXT_VERSION, OLDER_VERSION])
       assert.equal(body.source.kind, 'local', 'a local listing needs no remote source')
-      // `ctx.pluginManager` throws on any property read; the route never reads it.
-      assert.equal(ctx.rejection, undefined)
+      // `ctx.pluginManager` throws on any property read; the route never reads it, and the
+      // listing is served from the admitted owner Peer alone — there is no auth surface.
+      assert.equal(ctx.connection, undefined)
+      assert.equal(ctx.peer.principal.kind, 'owner')
       const logged = warnings.filter(line => /install|pluginManager|rpc|http|https|registry/i.test(line))
       assert.deepEqual(logged, [], 'no diagnostics about installing or fetching')
     } finally {

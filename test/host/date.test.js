@@ -63,16 +63,21 @@ function timelineTokens(timeline) {
   return total
 }
 
+/**
+ * The Peer the carrier admits for an `auth: 'required'` route and hands the handler as its
+ * third argument (0.2.3-alpha.3). The fake supplies no `connection` service at all: the
+ * plugin must decide from this Peer alone.
+ */
+const OWNER_PEER = Object.freeze({ principal: Object.freeze({ kind: 'owner' }) })
+
 /** Minimal fake of the Cordis context surface the plugin touches. */
 class FakeCtx {
-  constructor({ rejection = undefined } = {}) {
+  constructor() {
     this.events = []
     this.effects = []
     this.routes = []
     this.warnings = []
-    this.rejection = rejection
     this.logger = { warn: (message) => this.warnings.push(message) }
-    this.connection = { requestRejection: () => this.rejection }
     this.webServer = {
       register: (route) => {
         this.routes.push(route)
@@ -129,14 +134,14 @@ async function activated({ state, lines } = {}) {
   return { ctx, dataDir, route }
 }
 
-/** Build and invoke one summary request. */
-async function request(route, params) {
+/** Build and invoke one summary request as the admitted owner. */
+async function request(route, params, peer = OWNER_PEER) {
   const res = new FakeRes()
   await route.handler({
     method: 'GET',
     url: `${SUMMARY_PATH}?${new URLSearchParams(params)}`,
     headers: {},
-  }, res)
+  }, res, peer)
   return res
 }
 

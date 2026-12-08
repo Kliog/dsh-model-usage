@@ -121,20 +121,72 @@ export function parseJson(res) {
 }
 
 /**
+ * The peer that the DSH 0.2.3-alpha.3 web carrier admits and hands to a route registered with
+ * `auth: 'required'` (installed evidence: dsh-host-webserver lib/types/index.d.ts:105-113 and
+ * :784-794; the shipped pattern dsh-host-open-in-app/src/index.ts:170-185 then tests
+ * `peer?.principal.kind !== 'owner'`). `GUEST_PEER` and the literal `'none'` cover the two
+ * refusals: a non-owner principal and a request the carrier never admitted.
+ */
+export const OWNER_PEER = Object.freeze({ principal: Object.freeze({ kind: 'owner', id: 'integration-owner' }) })
+export const GUEST_PEER = Object.freeze({ principal: Object.freeze({ kind: 'guest', id: 'integration-guest' }) })
+
+/**
  * Fake cordis context: captures effect() route registrations and on() event
  * listeners; exposes webServer/connection both as properties (ctx.webServer)
  * and via get() so either author-side access pattern works.
+ *
+ * 0.2.14 re-shapes this fake onto the carrier instead of onto the old helper API. Two rules
+ * the previous version encoded are now wrong and were removed:
+ *  - `connection.requestRejection` does not exist on this runtime (upgrade guide
+ *    v0.2.2-rc.2/connection-page-peer, live from 0.2.2-rc.3). The fake connection therefore
+ *    exposes the modern surface (admit / createPeer / browserPeer / rpc / fetch / authentication)
+ *    and NO `requestRejection`: a host that still calls it fails here with a TypeError instead
+ *    of being quietly gratified by a stub.
+ *  - admission happens BEFORE the handler runs, and the handler receives the peer as its third
+ *    argument. `register()` wraps the route the way the carrier does: the stored `handler`
+ *    auto-presents `peer` (default `OWNER_PEER`; pass `peer: 'none'` to model an unadmitted
+ *    request, which the carrier itself answers 503 without reaching the handler), while
+ *    `rawHandler` stays the plugin's own function so a test can assert the handler's
+ *    fail-closed behaviour when it is handed no peer at all.
  */
-export function makeFakeCtx({ connection, webServer } = {}) {
+export function makeFakeCtx({ connection, webServer, peer = OWNER_PEER } = {}) {
   const routes = []
   const listeners = new Map()
   const effectLabels = []
-  const connectionFake = connection ?? { requestRejection: () => undefined }
-  const webServerFake = {
+  const connectionFake = connection ?? {
+    admit: async () => ({ allowed: true }),
+    createPeer: () => ({ dispose: () => {} }),
+    browserPeer: null,
+    rpc: {},
+    fetch: () => { throw new Error('integration helper: the fake connection performs no fetch') },
+    authentication: { register: () => () => {} },
+  }
+  if (connectionFake !== connection && 'requestRejection' in connectionFake) {
+    throw new Error('makeFakeCtx: a carrier-shaped fake must not expose requestRejection (removed from DSH in 0.2.2-rc.3)')
+  }
+  const defaultPeer = peer === 'none' ? undefined : peer
+  const webServerFake = webServer ?? {
     protocol: 'http:',
     host: '127.0.0.1',
     port: 3080,
-    register(route) { routes.push(route); return () => {} },
+    register(route) {
+      const raw = route.handler
+      const admitted = {
+        ...route,
+        rawHandler: raw,
+        handler: (req, res, peerArg) => {
+          if (route.auth === 'required' && defaultPeer === undefined && peerArg === undefined) {
+            res.statusCode = 503
+            res.setHeader('Cache-Control', 'no-store')
+            res.end(JSON.stringify({ error: 'authentication-unavailable' }))
+            return undefined
+          }
+          return raw(req, res, peerArg === undefined ? defaultPeer : peerArg)
+        },
+      }
+      routes.push(admitted)
+      return () => {}
+    },
   }
   const ctx = {
     effect(fn, label) { effectLabels.push(label); return fn() },
@@ -153,6 +205,49 @@ export function makeFakeCtx({ connection, webServer } = {}) {
   ctx.connection = connectionFake
   return ctx
 }
+
+/**
+ * The 0.2.14 fence invariant, asserted rather than assumed: every route this plugin registers
+ * is `kind: 'exact'` AND `auth: 'required'`, and the count is exactly what the build declares.
+ * A route that quietly drops its `auth` would still answer in-process under a permissive stub,
+ * which is precisely the regression this check exists to refuse.
+ */
+export function assertAllRoutesFenced(ctx, expectedCount) {
+  const unfenced = ctx.__routes.filter(r => r.kind !== 'exact' || r.auth !== 'required')
+  if (unfenced.length > 0) {
+    throw new Error(`every route must register with kind:'exact' and auth:'required'; unfenced: ${unfenced.map(r => r.path).join(', ')}`)
+  }
+  if (expectedCount !== undefined && ctx.__routes.length !== expectedCount) {
+    throw new Error(`expected ${expectedCount} registered routes, got ${ctx.__routes.length}: ${ctx.__routes.map(r => r.path).join(', ')}`)
+  }
+  return ctx.__routes
+}
+
+/**
+ * The 0.2.14 refusal contract, shared so no test invents its own.
+ *
+ * Where 0.2.13 asserted "the connection fence answers a bare 401/403 with an empty body", the
+ * carrier now answers unauthenticated requests itself (503 `authentication unavailable`, 401 or
+ * 403) and the plugin's handler only ever sees an admitted peer. What the handler owes the world
+ * is therefore different, and it is not weaker: a missing peer, a non-owner principal, or a
+ * connection surface it cannot recognise must produce 403 with the JSON body
+ * `{ error: 'forbidden', message: 'owner access required' }` and `Cache-Control: no-store`, and
+ * it must cost no ledger read, no filesystem access and no outbound request.
+ */
+export function expectOwnerRefusal(res, label = 'owner refusal') {
+  if (res.statusCode !== 403) throw new Error(`${label}: expected 403, got ${res.statusCode}`)
+  let body = null
+  try { body = JSON.parse(String(res.body)) } catch { body = null }
+  if (body === null || body.error !== 'forbidden' || body.message !== 'owner access required') {
+    throw new Error(`${label}: expected {error:'forbidden',message:'owner access required'}, got ${JSON.stringify(res.body)}`)
+  }
+  if (res.headers['cache-control'] !== 'no-store') {
+    throw new Error(`${label}: a refusal must be no-store, got ${JSON.stringify(res.headers['cache-control'])}`)
+  }
+  return body
+}
+
+
 
 /** The one route the plugin must register. */
 export function findSummaryRoute(ctx) {

@@ -35,6 +35,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HOST_ROUTE_ADDITIONS } from './compat-baseline.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
@@ -209,12 +210,15 @@ if (predecessorArchive === undefined) {
     const afterRoutes = routesOf(currentHost)
     const appeared = afterRoutes.filter(route => !beforeRoutes.includes(route))
     const vanished = beforeRoutes.filter(route => !afterRoutes.includes(route))
-    // The route delta is the one 0.2.11 introduced. It is a CEILING, not a claim that this
-    // release is 0.2.11: a later release must not add a second route, must not delete one,
-    // and must keep the retirement answering. If a future release legitimately moves the
-    // surface, that is a capability change and this check has to be revised on purpose.
-    need(appeared.length === 1 && appeared[0] === '/api/dsh-model-usage/local-update/metadata',
-      `history: the host may add exactly one route over the archived 0.2.10 host — the non-scanning local-update/metadata introduced in 0.2.11; ${CURRENT_VERSION} adds: ${appeared.join(', ') || '(none)'}`)
+    // The route delta is a CEILING named by the baseline, not a claim that this release is the one
+    // that added it: 0.2.11 added the non-scanning metadata route and 0.2.13/0.2.14 add the two
+    // explicit GitHub Releases routes (contract-213-releases.md §1). Anything outside that named set
+    // is a new capability, deleting a route is a capability change too, and the retirement must keep
+    // answering. Widening HOST_ROUTE_ADDITIONS is deliberate work, never a side effect of a release.
+    const ALLOWED_APPEARED = Object.keys(HOST_ROUTE_ADDITIONS)
+    const unexpected = appeared.filter(route => !ALLOWED_APPEARED.includes(route))
+    need(unexpected.length === 0,
+      `history: the host added route(s) outside the reviewed additions in scripts/compat-baseline.mjs (metadata at 0.2.11, the two GitHub Releases routes at 0.2.13): ${unexpected.join(', ')}`)
     need(vanished.length === 0,
       `history: ${CURRENT_VERSION} must keep the 0.2.11 retirement shape — local-update/latest answers 410, it is not deleted: ${vanished.join(', ')}`)
     need(/retired|LOCAL_UPDATE_ERROR_RETIRED/.test(currentHost) && /\b410\b/.test(currentHost),

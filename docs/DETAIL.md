@@ -1,8 +1,40 @@
-# Model usage 0.2.12 — plugin detail
+# Model usage 0.2.16 — plugin detail
 
-*This page documents the 0.2.12 package. 0.2.12 is a packaging release: the host and client
-are the 0.2.11 contract unchanged, so every behaviour described below is exactly what 0.2.11
-introduced and 0.2.12 ships.*
+*This page documents the 0.2.16 package in development. 0.2.16 inherits the 0.2.13 → 0.2.14 → 0.2.15 surface
+unchanged and changes ONE thing about how the chart is drawn: the totals line stops being styled as a special
+case (see the "0.2.15 makes that totals series operable" and "0.2.16 stops styling that series apart" paragraphs
+under the timeline contract below). Unlike 0.2.12 — a packaging release whose
+host and client were the 0.2.11 contract unchanged — 0.2.13 changes both halves: the trend chart
+gains an optional **totals series** (`incomplete` when every model in a bucket is unknown, a real
+zero when the bucket had no request, a zero-valley polyline between the numeric points of one
+provider × model series, and no invented point for leading/trailing, off-page, pre-enablement or
+future buckets; an explicit `null` still means unknown and adds no token to a tooltip or a
+subtotal), and the update dialog gains a **GitHub Releases** source. Everything the sections below
+describe about the 0.2.11 discovery contract is still exactly what 0.2.13 ships — and what 0.2.16 ships,
+because 0.2.16 moves no Host surface at all and its `src/host/index.js` is byte-for-byte the verified
+0.2.14 host. For 0.2.13 the host surface is **nine exact routes** instead of seven: the retained set plus
+`POST /api/dsh-model-usage/remote-update/releases` (one GET to the fixed host `api.github.com`,
+listing only — it downloads no asset) and `POST /api/dsh-model-usage/remote-update/release-preview`
+(release lookup, then at most one bounded `.tgz` and one bounded `SHA256SUMS.txt`, digests
+cross-checked, staged privately, never extracted, never installed). Both are POST-only, both run
+the connection fence first, and neither has an unauthenticated or implicit form. The new row-config
+key `remoteUpdateAllowedRepos` holds exact `owner/repo` entries only; a non-empty configured list
+**replaces** the default `kliog/dsh-model-usage` and can never widen it by prefix or wildcard; a
+refusal for the named address costs no request, and a redirect into an unlisted repository is refused at that hop, so that repository is never contacted. `GET /api/dsh-model-usage/remote-update/status` stays read-only and
+network-free while gaining `repos`, `releasePaths`, `releaseLimits` and the `no-repos` reason value.
+The local half does not move: `dir` required, `dir-not-allowed` for a directory the host did not
+derive, non-scanning `local-update/metadata`, `local-update/latest` retired at 410.
+The 0.2.13 client and UI lanes had landed: the totals-series markers (`data-dshmu-total`,
+`data-dshmu-total-partial`) and the releases/browse surface above are the shipped ones, pinned by
+`b14`/`b15` and by `test/client/check.mjs` + `test/client/chart213.mjs`. **For 0.2.16 the totals-node
+interaction has landed (0.2.15) and its styling special case has been removed in `src/client/index.ts`
+(`312834e8…`, 514 087 B); the client lane reports its suite green on that exact file (136 + 24 = 160 pass /
+0 fail, three of them new v0.2.16 cases), and this metadata lane re-runs nothing on its behalf. What has NOT
+run in this tree is everything else: `node scripts/build.mjs`, `npm run test:host`, `npm test` and any pack —
+so the integration half of the paragraph above is still a contract to be proven, not a verified result, and
+this release is neither built nor packed.** The 0.2.16 Host is the
+0.2.14 Host byte-for-byte (`sha256 e255666d…f638`, 253 797 B) — the same file 0.2.15 shipped — so every
+route, code and gate in this document is the 0.2.14 evidence carried forward, not a fresh 0.2.16 claim.*
 
 A native statistics page for the DSH web GUI's model usage. The plugin mounts
 one host plugin and one browser panel; there are no agent tools, no model
@@ -55,8 +87,14 @@ the retained trust tokens (`remoteUpdateEnabled`, `remoteUpdateAllowedHosts`,
    is **disabled**. Check walks **only** the rows the user added. Nothing seeds the list:
    not the default artifacts root, not the Host's own scan root, not
    `metadata.allowedRoots` — those appear **only** as an explicit `添加此目录` /
-   *add this directory* suggestion button (`data-dshmu-source-action="suggest-add"`)
-   inside the source-manager modal, and only that click writes a row. **Even an existing
+   *add this directory* suggestion button (`data-dshmu-source-action="suggest-add"`, **removed in 0.2.13**)
+   inside the source-manager modal, and only that click writes a row. **0.2.13 replaces that button with a bounded
+   local-browse layer:** `data-dshmu-source-action="browse"` opens a third modal over the still-mounted,
+   now-`inert` source manager; its `data-dshmu-browse-action="list"` is the only thing that reads a
+   directory, one `?dir=` per explicit click and only for a path present in `metadata.allowedRoots`
+   (anything else is refused client-side as `not-allowed`, before any fetch); `"choose"` writes only
+   the draft input and `"cancel"`/Esc keeps it, so **allowedRoots are never auto-added and Add stays
+   the only writer of a saved row**. Opening the layer costs zero requests. **Even an existing
    local archive directory has to be added by hand.**
 3. **Install and rollback stay their own sub-dialogs.** A newer archive opens
    `确认本地更新` (*Confirm local update*, buttons `确认更新` / `返回`); an older archive
@@ -157,7 +195,7 @@ holds **one `li.dshmu-source-row` per saved address — and only the addresses t
 added**. The list is **never seeded**: not with the default artifacts root, not with the
 Host's own scan root, not with a value from `metadata.allowedRoots`. Those roots appear
 **only** as explicit `添加此目录` / *add this directory* buttons
-(`data-dshmu-source-action="suggest-add"`) rendered inside this modal, and a row is
+(`data-dshmu-source-action="suggest-add"`, **removed in 0.2.13**) rendered inside this modal, and a row is
 written only when the user clicks one or types one. Each row is indexed
 `data-dshmu-source-row="0…n"`, carries its own `data-dshmu-source-value="<saved value>"`
 and is classified `data-dshmu-source-kind="dir|archive|remote|invalid"` — `dir` is an
@@ -236,7 +274,7 @@ Every kind maps to exactly one unchanged authenticated route: `dir` → `version
 `archive` → the 0.2.2 `POST /api/dsh-model-usage/local-update/preview`, `remote` → the
 0.2.9 `POST /api/dsh-model-usage/remote-update/preview`. 0.2.11 adds no route of its own
 to the check beyond the metadata read, changes no response field the client depends on,
-and relaxes no trust gate; the same `connection.requestRejection` 401/403 fence, the same
+and relaxes no trust gate; since 0.2.14 the fence is the carrier's own admission (`auth: 'required'`, unauthenticated requests answered 503/401/403 before the handler, owner refusal 403 `{error:'forbidden',message:'owner access required'}`), the same
 allow-list, size, timeout and redirect bounds and the same staging + SHA256 comparison
 answer as in 0.2.10.
 
@@ -623,7 +661,7 @@ GET /api/dsh-model-usage/summary?period=month&tz=<IANA>   <!-- now month-segment
 
 Two outer-layout defects are fixed; nothing inside the page moved.
 
-Why the page needs its own shell — the DSH 0.2.2-rc.3 DOM around the `main`
+Why the page needs its own shell — the DSH 0.2.3-alpha.3 DOM around the `main`
 slot (`@deepseek-ai/dsh-client-ui-layout/src/client/AppFrame.module.css`,
 `@deepseek-ai/dsh-client-ui-renderer/src/client/scoped-slots.tsx`):
 
@@ -964,7 +1002,7 @@ fence, it is `GET` only (`405` + `Allow: GET`) and `Cache-Control: no-store`, an
 failure it can answer is `500 {error:"metadata-failed"}` — that package's own version being
 unreadable — never a filesystem error, because it performs no filesystem access. Its
 `allowedRoots` are **suggestions, never sources**: the client renders each as an explicit
-`添加此目录` button (`data-dshmu-source-action="suggest-add"`) inside the source manager
+`添加此目录` button (`data-dshmu-source-action="suggest-add"`, **removed in 0.2.13**) inside the source manager
 and writes a row only when the user clicks it. Revealing those configured root paths to a
 logged-in web session is an intentional, bounded disclosure — they are the paths the
 operator already configured for this plugin, and nothing under them is listed here.
@@ -1411,6 +1449,93 @@ With `chart=1` the same fields are returned plus:
 provider usage was not reported keeps `totalTokens: null` and records the call
 in `unknownRequests`; missing usage is never padded to zero.
 
+That sentence is about the **payload**, and it stays true in 0.2.13. How the line is *drawn* from it
+is a separate, deliberate decision, and the two must not be conflated: existence buckets (`01:00`,
+`12:00`) pin only that a window occurred, so a bucket **between** two reported points of one provider ×
+model series is rendered as a zero on the polyline instead of a break — with no additional focusable
+point created for it, and with no token contributed to a subtotal or a tooltip. An explicitly `null`
+(unknown) value still **breaks** the line rather than zero-filling it, and buckets that never happened
+before the first reported point or after the last one, buckets outside the current page, buckets before
+the plugin was enabled, and future buckets are **not drawn at all**. The optional **totals** series
+sums every model's reported tokens per bucket irrespective of legend hiding, has its own colour, legend
+entry and accessible name, is always inside the value axis, and is labelled **incomplete** when the
+bucket's models are all unknown — `data-dshmu-total="true"` on the path and its legend button,
+`data-dshmu-total-partial="<N>"` on the note that counts the buckets carrying unknown reports.
+
+**0.2.15 makes that totals series operable the way a model series already is.** It moves the *drawing
+and interaction* rule above, never the payload rule: no field of `timeline` changes, no route changes,
+and the Host does not change at all. Every rendered point of the total line carries the same affordances
+as a per-model point — hover opens the grouped exact-value tooltip for that bucket (the total, with its
+own accessible name, plus the bucket bounds), one click **pins** it, the chart's keyboard navigation
+reaches it and Enter or Space pins it, and **Escape** releases it. A window that contains exactly **one**
+reported bucket still renders a **visible, hit-testable point** instead of an invisible zero-length
+segment. **Which buckets get a node is decided by reporting, not by arithmetic:** a node exists for a
+bucket in which at least one model reported a value — known *or* unknown — so a reported `0` is a real
+zero with its own hoverable, pinnable, focusable point, while a bucket no model reported at all keeps the
+0.2.13 behaviour exactly as documented above (numeric `0`, the total polyline running along the axis) but
+carries **no node, no hit target, no tooltip entry and no tab stop**. Nothing is invented to create a
+point: an explicitly `null` (unknown) bucket contributes no
+token to the total and is **never drawn as a fabricated zero** — it stays reported through
+`data-dshmu-total-partial` as an incomplete bucket — and the absence rule above is untouched (buckets
+outside the current page, before the first reported point, after the last one, before enablement, or in
+the future are not drawn). Inside the page the only DOM change is that the total line's own points become
+hoverable/pinnable/focusable: no new control, no new dialog, no new attribute the Host reads, no new
+`localStorage` key, and no extra focusable element outside those points. **No new attribute name appears
+either** — a total point reuses the existing `data-dshmu-point="true"` and the existing
+`data-dshmu-total="true"` marker, and the added CSS class names (`dshmu-total-node`, `dshmu-total-point`,
+`dshmu-total-halo`, `dshmu-total-hit`) always follow the shared `dshmu-point-*` / `dshmu-hit` token, so an
+exact-equality selector on the model-point classes does not pick up a total point. The only new
+vocabulary is **one key in the client's built-in dictionary**, `chart.totalPointPartial`
+(zh「该桶含未知上报，数值只是下界」/ en "this bucket carries unknown reports, so the value is a lower
+bound"), shown as the lower-bound note on a mixed bucket; `locale/en.json` and `locale/zh.json` are
+unchanged by 0.2.15.
+
+Measured shape, for the record, as 0.2.15 left it: the shared point node kept
+`UI_CONTRACT.radius = { visible: 3, halo: 7, hit: 11 }` and the total line's own hollow ring added
+`total: 4.5`; `data-dshmu-total="true"` rode on the group, on the visible ring and on the hit circle —
+**not** on the halo; the total line's nodes are emitted **after** the model series' nodes, so they are
+last in DOM order and last in the tab order; and where two point targets are at exactly the same distance
+from the pointer, the hit arbitration prefers the **non-total** target, which is why an overlapping bucket
+selects the model line by mouse while the total stays reachable by keyboard. None of that changes the
+numbers: the total is the sum of every model's reported tokens for the bucket, whatever the legend shows.
+
+**0.2.16 stops styling that series apart, and changes nothing else.** The paragraph above stays true for
+0.2.15; from 0.2.16 the drawing half of it no longer holds. The total line loses every special case it had
+carried — the theme-neutral `TOTAL_COLOR` stroke, the heavier `stroke-width`, the bold legend label, and the
+oversized hollow ring (`total: 4.5`, `fill: none`, own 1.5 px stroke) that existed only so a model dot could
+show through it. It is now drawn the way the client draws an ordinary series:
+
+- **colour** — one source for every series, the 12-entry `SERIES_COLORS` palette. The total starts at the
+  stable palette index its own series key hashes to (the same hash `colorForSeries` uses for a model) and
+  yields forward to the first colour no model series on this page already took; when all twelve are taken it
+  falls back to that stable start. The candidate set is the **unfiltered** model series list, so hiding or
+  showing a model can never recolour the total. The rendered stroke is a plain `stroke` **attribute** like a
+  model line's, never an inline `style`.
+- **marker** — a filled dot at the **shared** visible radius: `TOTAL_POINT_RADIUS` survives as an alias of
+  `POINT_RADIUS` (and `UI_CONTRACT.radius.total` equals `.visible`), the fill is that series' own palette
+  colour, and no `stroke` / `strokeWidth` is set on the element at all — the outline comes from the shared
+  `.dshmu-point` rule exactly as it does for a model dot.
+- **line width** — no total-specific rule: the path keeps the shared class chain
+  `dshmu-series-line dshmu-total-line` and gets its geometry (width, joins, caps, `fill:none`) from
+  `.dshmu-series-line` alone; `.dshmu-total-line` now declares only `pointer-events:none`, so hit-testing
+  still runs through the point's own oversized target.
+
+What does **not** move is everything behavioural, and it is asserted rather than promised: one node per
+reported bucket, `role=button` with `tabIndex=0`, the same `data-dshmu-*` attribute set, the same three
+circles in the same order with the same class chain (`dshmu-point dshmu-total-point` etc. — of the three
+chart rules that styled the total as a special case, `.dshmu-total-point{fill:none;stroke:…;stroke-width:1.5;}`
+and `.dshmu-legend-total .dshmu-legend-label{font-weight:600;}` are gone and `.dshmu-total-line` keeps only
+`pointer-events:none`; the marker and legend classes `dshmu-total-node` / `dshmu-total-point` /
+`dshmu-total-halo` / `dshmu-total-hit` / `dshmu-legend-total` therefore stay on the DOM as pure identity
+hooks, and `-node` / `-halo` / `-hit` never carried a rule of their own), nodes appended **after** the
+model series so the total stays last in DOM and tab order, the equal-distance tie still given to the
+**model** target, and the summed / lower-bound / never-a-fabricated-zero value rules untouched. One accepted
+geometric consequence follows from dropping the hollow ring: where a total vertex sits exactly on a model
+vertex, the later-painted solid total dot now **covers** the model dot instead of framing it. Nothing else
+about that bucket changes — the model point keeps its own hit target, tooltip, tab stop and selection, and
+the model-first arbitration above is what keeps a total from ever swallowing a model point.
+
+
 A dated request keeps the same pagination: `pageSize` is 24,
 `pageCount = ceil(real buckets / 24)`, and a missing `page` means the latest
 page. A DST day has 23 or 25 real hour buckets and a 25-hour day spans two
@@ -1470,7 +1595,7 @@ are `no-store` and perform no write, no child process and no network request.
 
 The independent trial package declares `engines.dsh: ">=0.2.2-0 <0.3.0"`
 (DSH re-validates it at install and startup; `-0` covers the installed
-`0.2.2-rc.x` prereleases). It is verified offline: packaged-bundle evaluation,
+exact pin `0.2.3-alpha.3`, chosen because DSH evaluates ranges with includePrerelease). It is verified offline: packaged-bundle evaluation,
 host unit tests, the client harness, integration tests (including the dated
 day/week windows, table/chart consistency, the local update preview, and mocked
 native RPC), the post-pack tarball whitelist/checksum check (it runs in

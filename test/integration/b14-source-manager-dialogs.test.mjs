@@ -121,7 +121,14 @@ test('b14: the source manager is a real modal with one row per address and a per
     'data-dshmu-source-kind',
     'data-dshmu-source-action',
     'data-dshmu-source-index',
-    'data-dshmu-source-storage-key',
+    // 0.2.13: `data-dshmu-source-storage-key` rode on the explanatory paragraph that was removed,
+    // so the DOM no longer carries it. The bounded key itself is still pinned by the
+    // SOURCE_STORAGE_KEY code check below; what the DOM must prove now is that the third layer —
+    // the local-browse picker — exists and that a stacked sub-dialog is marked as such.
+    'data-dshmu-source-count',
+    'data-dshmu-browse-action',
+    'data-dshmu-dialog-stacked',
+    'data-dshmu-subdialog-inactive',
     'data-dshmu-source-max',
     'dshmu-source-input',
     'dshmu-source-add-btn',
@@ -214,13 +221,18 @@ test('b14: 0.2.9 folded source area is gone from the bundle', { skip: clientRead
   if (CODE.includes('dshmu-update-advanced')) throw new Error('the folded-area class must be retired with the folded area')
 })
 
-test('b14: the client route vocabulary is exactly the five 0.2.11 routes', { skip: clientReady ? false : skip }, () => {
+test('b14: the client route vocabulary is exactly the seven 0.2.13 routes', { skip: clientReady ? false : skip }, () => {
   const routes = [...new Set([...CODE.matchAll(/['"](\/api\/dsh-model-usage[A-Za-z0-9/_-]*)['"]/g)].map(m => m[1]))].sort()
+  // 5 retained from 0.2.11 + the two explicit GitHub Releases routes, both POST-only. The client
+  // still speaks 7 of the host's 9: `local-update/latest` (retired) and `remote-update/status`
+  // (host-side, never polled) stay unmentioned, which the two checks below pin by name.
   const expected = [
     '/api/dsh-model-usage/local-update/metadata',
     '/api/dsh-model-usage/local-update/preview',
     '/api/dsh-model-usage/local-update/versions',
     '/api/dsh-model-usage/remote-update/preview',
+    '/api/dsh-model-usage/remote-update/release-preview',
+    '/api/dsh-model-usage/remote-update/releases',
     '/api/dsh-model-usage/summary',
   ].sort()
   if (JSON.stringify(routes) !== JSON.stringify(expected)) {
@@ -247,23 +259,33 @@ test('b14: zh and en label tables stay symmetric, including every 0.2.10 key', {
   }
   const required = [
     'update.sourcesButton', 'update.footerAria',
-    'update.sourcesTitle', 'update.sourcesDesc', 'update.sourcesAria', 'update.sourcesListAria',
+    'update.sourcesTitle', 'update.sourcesAria', 'update.sourcesListAria',
     'update.sourceAdd', 'update.sourceDelete', 'update.sourceDeleteAria',
     'update.sourcesEmpty', 'update.sourcesCount', 'update.sourcesTruncated', 'update.sourcesDropped',
-    'update.sourcesVolatile', 'update.sourcesStorageNote', 'update.sourcesDone', 'update.sourcesCloseTip',
+    'update.sourcesVolatile', 'update.sourcesDone', 'update.sourcesCloseTip',
     'update.sourceErrorInvalid', 'update.sourceErrorDuplicate', 'update.sourceErrorLimit', 'update.sourceErrorStorage',
     'update.runRunning', 'update.runSummary', 'update.runFailure',
     'update.runKindDir', 'update.runKindArchive', 'update.runKindRemote', 'update.runTruncated',
     'update.runAria', 'update.rowsCount', 'update.versionsEmpty', 'update.emptyAwaitCheck', 'update.installOlderTip',
     'update.confirmAria', 'update.rollbackAria', 'update.subdialogCloseTip',
     'update.rowOriginDir', 'update.rowOriginLocal', 'update.rowOriginRemote',
-    'update.suggestAdd', 'update.suggestTitle', 'update.emptyNoSources', 'update.metadataUnavailable',
+    'update.emptyNoSources', 'update.metadataUnavailable',
     'update.listFailedDirRequired', 'update.listFailedDirNotAllowed', 'update.listFailedDirUnavailable',
     'update.installUnknownTip', 'update.statusUnknown',
+    // 0.2.13: the repo channel and the bounded local-browse layer. The inline suggestion list is
+    // gone, so these replace the `suggest*` keys rather than joining them.
+    'update.sourceBrowse', 'update.browseTitle', 'update.browseList', 'update.browseChoose',
+    'update.sourceKindRepo', 'update.rowOriginRepo', 'update.releaseCeiling', 'update.releaseNoNext',
   ]
   const absent = required.filter(key => !zh.includes(key))
-  if (absent.length) throw new Error(`0.2.10 keys missing from the label tables: ${absent.join(', ')}`)
+  if (absent.length) throw new Error(`required keys missing from the label tables: ${absent.join(', ')}`)
   if (zh.includes('update.advancedSummary')) throw new Error('update.advancedSummary must stay deleted with the folded area')
+  // 0.2.13 deleted the three explanatory blocks and the inline suggestion feature. Deleted keys stay
+  // asserted as ABSENT: a key that comes back means the paragraph it belonged to came back too.
+  for (const gone of ['update.sourcesDesc', 'update.sourcesStorageNote', 'update.suggestTitle',
+    'update.suggestAdd', 'update.suggestSaved']) {
+    if (zh.includes(gone)) throw new Error(`${gone} must stay deleted with the 0.2.13 source-UI simplification`)
+  }
   for (const retired of ['update.checkTip', 'update.sourcesButtonTip', 'update.runListingFailed', 'update.runMerged', 'update.runNoInstall', 'update.rowOriginListing', 'update.runKindLocal']) {
     if (zh.includes(retired) || en.includes(retired)) throw new Error('0.2.11 retired ' + retired + ' but the label table still ships it')
   }

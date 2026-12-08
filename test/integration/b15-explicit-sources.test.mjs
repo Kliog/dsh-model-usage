@@ -117,11 +117,25 @@ test('b15: the dialog opens empty and nothing may be seeded as a default source'
   if (!CODE.includes("'data-dshmu-dialog-explanatory': 'false'")) {
     throw new Error("the main dialog must declare data-dshmu-dialog-explanatory='false' instead of shipping the explanatory block")
   }
-  // allowedRoots is only ever a suggestion. One render site, and it is the suggest-add button.
-  const suggest = countOf("'data-dshmu-source-action': 'suggest-add'")
-  if (suggest !== 1) throw new Error(`exactly one suggest-add control is allowed, found ${suggest}`)
-  if (!CODE.includes("'update.suggestAdd'") || !CODE.includes("'update.suggestTitle'")) {
-    throw new Error('the suggestion block must label itself as an explicit add')
+  // 0.2.13: the inline `suggest-add` list is gone (the whole explanatory block with it), replaced by
+  // a bounded local-browse layer. The invariant it used to prove — host roots are only ever offered,
+  // never added — must still hold, so it is pinned against the new surface instead of deleted with
+  // the old one: zero suggest-add controls anywhere, exactly one browse trigger, and allowedRoots
+  // reachable only through an explicit "list" action.
+  if (countOf("'data-dshmu-source-action': 'suggest-add'") !== 0) {
+    throw new Error('the inline suggest-add control must be gone in 0.2.13')
+  }
+  for (const retired of ["'update.suggestAdd'", "'update.suggestTitle'", "'update.suggestSaved'"]) {
+    if (CODE.includes(retired)) throw new Error(`${retired} must stay deleted with the inline suggestion list`)
+  }
+  if (countOf("'data-dshmu-source-action': 'browse'") !== 1) {
+    throw new Error(`exactly one browse trigger is allowed, found ${countOf("'data-dshmu-source-action': 'browse'")}`)
+  }
+  if (!CODE.includes("'data-dshmu-browse-action': 'list'")) {
+    throw new Error('allowedRoots may only be reached through the browse layer\'s explicit list action')
+  }
+  if (!CODE.includes('data-dshmu-browse-action')) {
+    throw new Error('the local-browse layer markers are missing — roots have no explicit listing path')
   }
   // No default anywhere: the seed set is empty and the store read never appends.
   if (/items\.push\(\s*(DEFAULT|defaultRoot|allowedRoots)/.test(CODE)) {
@@ -136,17 +150,19 @@ test('b15: the dialog opens empty and nothing may be seeded as a default source'
 // network discipline
 // ---------------------------------------------------------------------------
 
-test('b15: only the five 0.2.11 routes exist and only Check/listing triggers them', { skip: clientReady ? false : skip }, () => {
+test('b15: only the seven 0.2.13 routes exist and only Check/listing triggers them', { skip: clientReady ? false : skip }, () => {
   const routes = [...new Set([...bundle.matchAll(/['"`](\/api\/dsh-model-usage[A-Za-z0-9/_-]*)['"`]/g)].map(m => m[1]))].sort()
   const expected = [
     '/api/dsh-model-usage/local-update/metadata',
     '/api/dsh-model-usage/local-update/preview',
     '/api/dsh-model-usage/local-update/versions',
     '/api/dsh-model-usage/remote-update/preview',
+    '/api/dsh-model-usage/remote-update/release-preview',
+    '/api/dsh-model-usage/remote-update/releases',
     '/api/dsh-model-usage/summary',
   ]
   if (routes.join(',') !== expected.join(',')) {
-    throw new Error(`client route vocabulary changed: got ${routes.join(', ')} — 0.2.11 allows exactly ${expected.join(', ')}`)
+    throw new Error(`client route vocabulary changed: got ${routes.join(', ')} — 0.2.13 allows exactly ${expected.join(', ')}`)
   }
   if (!CODE.includes('versions?dir=') && !CODE.includes("VERSIONS_DIR_PARAM = 'dir'")) {
     throw new Error('the versions call must carry the explicit dir parameter')

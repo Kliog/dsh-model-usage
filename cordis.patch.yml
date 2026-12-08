@@ -1,4 +1,4 @@
-# @local/dsh-model-usage 0.2.12 — bundle patch.
+# @local/dsh-model-usage 0.2.16 — bundle patch.
 #
 # This package IS the bundle: the patch inserts one Loader row that mounts
 # this package's host plugin (exports ./dist/index.js -> apply(ctx, config)).
@@ -8,9 +8,181 @@
 # 0.2.11 is an in-place upgrade of the SAME package name (`@local/dsh-model-usage`)
 # and the SAME row id (`dsh-model-usage`), replacing 0.2.10 (which replaced 0.2.9,
 # which replaced 0.2.8, 0.2.7, 0.2.6, 0.2.5, 0.2.4, 0.2.3, 0.2.2, 0.2.1, 0.2.0 and 0.1.0).
-# Never enable 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.2.5, 0.2.6, 0.2.7, 0.2.8,
-# 0.2.9, 0.2.10, 0.2.11 and 0.2.12 side by side: two rows would mount the same route and the
+# Never enable 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.2.5, 0.2.6, 0.2.7, 0.2.8, 0.2.9, 0.2.10,
+# 0.2.11, 0.2.12, 0.2.13, 0.2.14, 0.2.15 and 0.2.16 side by side: two rows would mount the same route and the
 # same ledger observer twice.
+#
+# 0.2.14 is the 0.2.13 feature surface re-based onto the installed runtime @deepseek-ai/dsh
+# 0.2.3-alpha.3. The Client is unchanged bytewise; the Host's fence moves, because the connection API
+# it used was removed from DSH (upgrade guide v0.2.2-rc.2/connection-page-peer — live from 0.2.2-rc.3):
+# every route now registers `auth: 'required'` and receives the carrier-admitted peer as its third
+# handler argument, with the owner refusal 403 {error:'forbidden',message:'owner access required'}
+# (Cache-Control: no-store) for a missing peer, a non-owner principal, or an unrecognisable
+# connection surface. Unauthenticated requests are answered by the carrier itself (503/401/403)
+# before this plugin runs, so there is still no unauthenticated form of any route and nothing here
+# reaches a handler that was not admitted. `engines.dsh` is the exact pin "0.2.3-alpha.3": DSH
+# evaluates the range with includePrerelease, so an interval would silently promise untested
+# releases (and `<0.3.0` would even admit 0.3.0-alpha.1).
+# 0.2.14-contract RESOLVED (2026-12-05; the evidence is ISOLATED, never a live install). src/host/index.js
+# is frozen at this revision and matches scripts/compat-baseline.mjs HOST_FENCE exactly in source and in the
+# built dist alike: 9 `auth: 'required',` registrations, 9 ownerFence call sites, `inject = ['webServer']`
+# with no connection service edge; test/host runs 249 pass / 0 fail. Both real-runtime probes ran against the
+# installed runtime 0.2.3-alpha.3 with `--require-dsh` (a missing runtime fails instead of skipping) and
+# DSH_HOME/TMPDIR redirected under .cache/assembly, removed afterwards: `node scripts/offline-check.mjs
+# --require-dsh` exit 0 (ModuleLoader sandbox + react stub, readPluginMeta, engines pin, isolated
+# `--dump-config`) and `node scripts/install-check.mjs --require-dsh` exit 0 (throwaway profile bootstrap,
+# `npm pack` + manual unpack, one-row bundle composition, display-metadata read). Still NOT proven by any of
+# this: an install into a real profile, activation, a service restart, or a rendered page.
+#
+# 0.2.15 is an in-place upgrade of that SAME package name and the SAME row id, and it moves ONLY the
+# Client half: the trend chart's TOTAL line now behaves exactly like a per-model line. Hovering one of
+# its points shows the same grouped exact-value tooltip, one click pins it, keyboard focus plus Enter or
+# Space pins it and Escape releases it; a bucket carrying only one reported value still draws its own
+# visible point instead of an invisible segment; and an unknown bucket stays unknown — never filled with
+# a fabricated zero, never an invented focusable point, never a value that pollutes a tooltip or a
+# subtotal. A node exists for a bucket that at least ONE model reported (known or unknown value): a reported 0 is a
+# real zero and gets its own point, while a bucket with no report at all keeps the 0.2.13 polyline running at zero
+# along the axis with no node, no hit target, no tooltip entry and no tab stop; a mixed bucket carries the
+# existing lower-bound note. No new `data-dshmu-*` name appears — a total point reuses `data-dshmu-point="true"`
+# beside the existing `data-dshmu-total="true"` marker — and the only new vocabulary is ONE client built-in
+# dictionary key, `chart.totalPointPartial`; locale/en.json and locale/zh.json gain no key.
+# The Host does not move at all: src/host/index.js in this tree is byte-for-byte the verified
+# 0.2.14 host (sha256 e255666d538f00039993d55d82d4f52c69d7ed6c7c54562c733fff2f7e04f638, 253 797 B), so
+# the nine exact routes, the `auth: 'required'` registration with carrier admission, the owner refusal,
+# the 410 retirement of local-update/latest, every row-config key, the bounded localStorage key
+# dshmu.update.sources.v1, the frozen builtin allow-list and the outbound call-site ceiling are
+# unchanged, and `engines.dsh` stays the exact pin "0.2.3-alpha.3" (0.2.3-alpha.3 is the runtime this
+# lane was written against — it has not moved, so the declaration does not move either).
+# 0.2.15-contract RESOLVED (2026-12-07; the evidence is ISOLATED, never a live install). The surface
+# above is INHERITED from 0.2.14 and is not a new claim — but this release now carries evidence of its
+# own, produced in this tree. Read at build time: `src/host/index.js` is
+# e255666d538f00039993d55d82d4f52c69d7ed6c7c54562c733fff2f7e04f638 (253 797 B), the verified 0.2.14 host
+# byte for byte, and `src/client/index.ts` is
+# fe1bd2adcc30825636d4de0f7b0f47da2410503a1e8e6163d7adf2fbf23d4b12 (506 403 B). `npm run check:base` exits
+# 0. `npm run test:client` on that client source exits 0 with 136 pass (test/client/check.mjs) plus 21
+# pass (test/client/chart213.mjs) = 157 pass / 0 fail, the six v0.2.15 K…K6 total-point cases included.
+# `node scripts/build.mjs` with NO flags exits 0 and emits exactly two files: `dist/index.js`
+# 757f313be9e4d2b1884a3d8a0dcd2f65828a978bf99e29779d24c4825569409b (253 901 B) and `dist/client.js`
+# 0af4f78f2c045c1d93de8b6c52709e73a5bdcab95263757bad55e2ddb3d6b49e (506 925 B), stamped
+# `client sha256:a1c7f637ba41`. The emission is deterministic: the interim build taken before this note and
+# the flagless build after it produced byte-identical dist. Still NOT run for this number, and claimed
+# nowhere here: `npm run test:host`, `npm test`, and any pack — this tree is BUILT, not packed, and
+# `./artifacts/v0.2.15/` with its own SHA256SUMS.txt did not exist when this note was written
+# (2026-12-07, 01:05 +08:00). Because the host half is the 0.2.14 file byte for byte, 0.2.14's host
+# evidence (test/host 249 pass / 0 fail, the two `--require-dsh` probes) describes these very same bytes;
+# it is inherited, not re-executed here. The 0.2.14 archive stays where it was built and is never reissued
+# under the 0.2.15 number, and a pack of this repository writes only inside its own
+# `./artifacts/v0.2.15/`. LIVE (an install into a real profile, activation, a service restart, a rendered
+# page) is NOT verified for 0.2.14 or for 0.2.15.
+#
+# 0.2.16 is an in-place upgrade of that SAME package name and the SAME row id, and it moves ONLY the
+# Client half again: the trend chart's TOTAL line stops being drawn as a special case. Through 0.2.15 the
+# total line carried a dedicated theme-neutral colour (TOTAL_COLOR = var(--dsw-alias-label-primary,#1f2329))
+# instead of a palette colour, a heavier stroke-width (2.5 against the shared 2), a bold legend label, and a
+# marker drawn as an oversized hollow ring (radius 4.5 on top of the shared visible radius 3, fill:none, its
+# own 1.5 stroke) whose only job was to let the model dot under it show through. From 0.2.16 it is styled like
+# an ordinary series — the same 12-colour palette a model line hashes into, a filled marker at the shared
+# visible radius, and the normal line width. That is the entire change: a visual special case is removed,
+# nothing else.
+# The behaviour the 0.2.15 note above describes is untouched: hover still opens the grouped exact-value
+# tooltip, one click still pins it, keyboard focus plus Enter or Space still pins it and Escape still
+# releases it; the total is still the sum of every model's REPORTED tokens for the bucket, whatever the
+# legend shows; a reported 0 is still a real zero with its own node; a bucket no model reported still gets
+# no node, no hit target, no tooltip entry and no tab stop; an explicitly null bucket still contributes no
+# token and is never drawn as a fabricated zero; the total's nodes are still appended after the model's,
+# and an equal-distance tie is still given to the MODEL point. No `data-dshmu-*` name, CSS class, route,
+# stored key, row setting or locale entry is added, renamed or removed, and `chart.totalPointPartial`
+# stays the single client built-in dictionary key 0.2.15 introduced.
+# The Host does not move at all: src/host/index.js in this tree is byte-for-byte the same verified 0.2.14
+# host (sha256 e255666d538f00039993d55d82d4f52c69d7ed6c7c54562c733fff2f7e04f638, 253 797 B) that 0.2.15
+# shipped, so the nine exact routes, the `auth: 'required'` registration with carrier admission, the owner
+# refusal, the 410 retirement of local-update/latest, every row setting, the bounded localStorage key
+# dshmu.update.sources.v1, the frozen builtin allow-list and the outbound call-site ceiling are unchanged,
+# and `engines.dsh` stays the exact pin "0.2.3-alpha.3" (0.2.3-alpha.3 is still the runtime this lane was
+# written against — it has not moved, so the declaration does not move either).
+# What does move is the release mechanics: scripts/compat-baseline.mjs RELEASED_FLOOR is 0.2.15 now, because
+# 0.2.15 was built, verified and packed in its own tree (../dsh-model-usage-v0215/artifacts/v0.2.15/
+# local-dsh-model-usage-0.2.15.tgz, 347 071 B, sha256
+# a050f3ec44acaac6dce3051f3fbea92399d33aa3df38f0d278575eca15784d9e, verified against that directory's own
+# SHA256SUMS.txt) and that archive is RETAINED — 0.2.16 never rebuilds, reissues or replaces it, exactly as
+# 0.2.15 never reissued 0.2.14, and a pack here writes only this repository's own ./artifacts/v0.2.16/.
+# v0.2.12 stays the only PUBLISHED release: 0.2.13, 0.2.14, 0.2.15 and 0.2.16 are all unpublished.
+# Read at build time in this tree: the frozen client is `src/client/index.ts`
+# sha256 312834e8ba12f829d277918e304dd4ea5c790f0d734e5186177b948cbd9ff6df (514 087 B), and the client
+# lane reports its own suite green against it — `node test/client/check.mjs` 136 pass and
+# `node test/client/chart213.mjs` 24 pass (160 total, three of them new for v0.2.16), with
+# `test/client/react-stub.cjs` byte-identical to 0.2.15's (5e723c3fc0fb0057b073b71d3cf4191ff71458f778069eec6f1fedd11e19bcc8).
+# The client lane's other two files are test/client/chart213.mjs
+# c2a723904c7d1d651658cbb4add08d0fcb53d5862d94c66d1ce17550f56c3f8a and test/client/check.mjs
+# 3dcb1ff7d2f5a86da80043aa62ac5d58feca4afcde4121429b7bf0b373c8bf18. The integration lane moved with
+# the visuals and nowhere else: test/integration/b5-timeline-chart.test.mjs keeps every interaction,
+# sum, raw-value and hit-arbitration assertion of the 0.2.15 file it replaces, and only the total
+# marker's shape expectations change (shared visible radius, palette fill, no own stroke or width,
+# `stroke` attribute instead of an inline style, and no dedicated TOTAL_COLOR).
+# 0.2.16-contract RESOLVED (2026-12-07, 22:06 +08:00; the evidence is ISOLATED — a build and one
+# integration run inside this tree, never a pack, never a live install). `npm run check:base` exits 0
+# before this note, and it still exits 0 after it. Both source halves were re-hashed here rather than
+# quoted: `src/host/index.js` is
+# e255666d538f00039993d55d82d4f52c69d7ed6c7c54562c733fff2f7e04f638 (253 797 B), byte-for-byte the
+# verified 0.2.14 host, and `src/client/index.ts` is
+# 312834e8ba12f829d277918e304dd4ea5c790f0d734e5186177b948cbd9ff6df (514 087 B). The interim build —
+# `node scripts/build.mjs --allow-contract-todo`, the flag the contract gate allows only while this
+# marker still stands — exits 0 and emits exactly two files: `dist/index.js`
+# b872cb5e8e42c62f28864d4b632e226f602240d922ebd72531d065c070a610f3 (253 901 B) and `dist/client.js`
+# a8b01b2581fddf2a3899de9d48203d42d5a152764ccc2675f034b3044489fbbb (514 609 B), stamped
+# `client sha256:9492850afce7` with no `__PLACEHOLDER__` surviving in either half. `npm test` against
+# that dist exits 0: 192 tests, 182 pass, 0 fail, 10 skipped — and each skip is a precondition this
+# lane deliberately did not create, not a result: 6 want a packed `./artifacts/v0.2.16/` (this tree is
+# BUILT, not packed: no tarball and no SHA256SUMS.txt exist here, and none were created), 4 want
+# external release fixtures (`DSH_MODEL_USAGE_FIXTURE_ROOT`, i.e. `npm run test:history`), which this
+# lane never reads from outside this repository. `npm run test:client` and `npm run test:host` were NOT
+# re-executed in this lane: the client figure above (136 + 24 = 160) is the client lane's own report
+# against these exact bytes, and because the host half is the 0.2.14 file byte for byte, 0.2.14's host
+# evidence (test/host 249 pass / 0 fail, the two `--require-dsh` probes) describes these very same
+# bytes — inherited, not re-run. The flagless `node scripts/build.mjs` taken after this note reproduces
+# both dist hashes byte-identically, so the emission is deterministic and the marker is gone.
+# LIVE (an install into a real profile, activation, a service restart, a rendered page) is NOT verified
+# for 0.2.14, 0.2.15 or 0.2.16.
+#
+# 0.2.13 is an in-place upgrade of that SAME package and row, and unlike 0.2.12 it DOES change
+# both halves: the Host gains GitHub Releases as an explicit source, and the Client gains an
+# optional totals series. It was built here and never published
+# (../dsh-model-usage-v0213/artifacts/v0.2.13/local-dsh-model-usage-0.2.13.tgz,
+# sha256 15a106b130c85752430dcaf9a8dbd8aba7129e96bb4c5d01b1f300f6d65b0333); this tree keeps it as
+# RELEASED_FLOOR so the number can never be rebuilt or overwritten. Its contract was FINAL for its
+# own runtime — host `3d146086851fbda8…` (248 518 B, test/host 243 pass / 0 fail), chart `7be7fe74…`,
+# sources `60f858b4…`, merged `src/client/index.ts` `5c7c5808…` (note: the client copy in this tree
+# hashes `cb8de2c915df…`; reconcile that claim with the client lane before quoting either).
+# Host (7 -> 9 exact routes, same carrier, fenced by carrier admission since 0.2.14, no unauthenticated form):
+#   - POST /api/dsh-model-usage/remote-update/releases {repo, page?} — ONE GET to the fixed host
+#     api.github.com on one of two closed paths, listing only, ZERO asset downloads.
+#   - POST /api/dsh-model-usage/remote-update/release-preview {repo, tag} — the release lookup,
+#     then at most one bounded .tgz and one bounded SHA256SUMS.txt, digests cross-checked, staged
+#     privately under <dataDir>/remote, extracted by nobody and installed by nothing.
+#   - repo grammar is owner/repo (or its canonical https form) and must be in the effective
+#     allow-list of the NEW row-config key remoteUpdateAllowedRepos: exact entries only, a
+#     non-empty configured list REPLACES the default and never widens it by prefix or wildcard,
+#     absent/empty means kliog/dsh-model-usage. A refusal for the named address happens before any request for it;
+#     remoteUpdateEnabled stays the ONLY switch and stays OFF by default.
+#   - tightened, not relaxed: a github.com release-asset URL posted to the EXISTING
+#     remote-update/preview route is now repo-gated too (403 repo-not-allowed).
+#   - REMOTE_DEFAULT_HOSTS grows to github.com, objects.githubusercontent.com and
+#     release-assets.githubusercontent.com, because GitHub answers a release download with a
+#     302 to the third host today; every hop is still re-validated.
+#   - GET /remote-update/status gains repos, releasePaths and releaseLimits and one new reason
+#     value 'no-repos'; it is still read-only and still makes no request of its own.
+# Client: an optional TOTAL series on the same trend chart (per-bucket sum of every model's
+#   reported tokens, independent of legend hiding, its own colour, legend entry and accessible
+#   name, always inside the axis; all-unknown bucket = incomplete, no-request bucket = real zero),
+#   a zero-valley polyline between the numeric points of one provider x model series, with leading
+#   and trailing never-happened buckets, off-page buckets, pre-enablement and future buckets left
+#   absent rather than drawn as 0, and an explicit null still meaning unknown; a simplified source
+#   UI whose footer still carries exactly two buttons and ONE Check, now including a repo row.
+# Unchanged, on purpose: GET local-update/versions still REQUIRES `dir` (400 dir-required with
+#   zero filesystem access, 403 dir-not-allowed for a directory the Host did not derive),
+#   GET local-update/metadata stays NON-SCANNING, GET local-update/latest stays RETIRED at 410,
+#   the bounded localStorage key dshmu.update.sources.v1 keeps its 20-row cap, the totals window,
+#   the full-period table and 24-bucket paging stay as they were, and no install is ever implicit.
 #
 # 0.2.12 changes NO host and NO client behaviour: it is the same discovery surface 0.2.11
 # froze (explicit-only sources, `dir` required, non-scanning metadata, latest retired to 410),
@@ -74,7 +246,11 @@
 #       localUpdateCheck, allowedRoots:[{path, origin:'config'|'env'|'workspace'}]} —
 #       reading no directory and listing nothing. Its allowedRoots are rendered ONLY as an
 #       explicit "add this directory" suggestion button
-#       (`data-dshmu-source-action="suggest-add"`) inside the source-manager sub-dialog:
+#       (0.2.11's `data-dshmu-source-action="suggest-add"` button, REMOVED in 0.2.13) inside the
+#       source-manager sub-dialog. 0.2.13 replaces it with a bounded local-browse layer
+#       (`data-dshmu-browse-action="list"` / `choose`): allowedRoots are never auto-added, the layer
+#       lists one allow-listed directory per explicit click, `choose` only fills the input, and
+#       Add remains the only writer of a saved row.
 #       clicking it is the user's add, nothing else writes the list.
 #    c. GET /api/dsh-model-usage/local-update/latest is RETIRED — 410 for every method —
 #       and the client no longer contains that route string at all. The running version

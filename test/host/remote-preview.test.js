@@ -44,7 +44,9 @@ import {
   REMOTE_STAGING_DIR_NAME,
   REMOTE_UPDATE_PREVIEW_PATH,
   REMOTE_UPDATE_SOURCE_KIND,
-  REMOTE_UPDATE_STATUS_PATH,
+  REMOTE_UPDATE_STATUS_PATH, REMOTE_RELEASES_PATH, REMOTE_RELEASE_PREVIEW_PATH,
+  DEFAULT_REMOTE_REPOS, RELEASES_MAX_PAGES, RELEASES_PER_PAGE, RELEASES_MAX_ROWS,
+  RELEASES_MAX_ASSETS, RELEASES_API_MAX_BYTES, RELEASES_SUMS_MAX_BYTES,
   REMOTE_URL_LIMIT,
   apply,
   classifyRemoteUrl,
@@ -54,6 +56,8 @@ import {
   previewLocalUpdate,
   previewRemoteUpdate,
 } from '../../src/host/index.js'
+
+import { OWNER_PEER, REFUSALS, RouteFakeCtx, assertFenceRefused, assertRouteDeclaredProtected } from './route-harness.js'
 
 // The running version comes from the assembled package; fixtures derive the next
 // patch so the contract test never hard-codes a release number.
@@ -85,32 +89,14 @@ function assertNoNetwork(message = 'no outbound request is allowed here') {
 
 // --- fakes, same shape as test/host/preview.test.js ------------------------
 
-class FakeCtx {
-  constructor({ rejection = undefined, logger = { warn: () => {} } } = {}) {
-    this.effects = []
-    this.routes = []
-    this.rejection = rejection
-    this.logger = logger
-    this.connection = { requestRejection: () => this.rejection }
-    this.webServer = {
-      register: (route) => {
-        this.routes.push(route)
-        return () => {
-          const index = this.routes.indexOf(route)
-          if (index >= 0) this.routes.splice(index, 1)
-        }
-      },
-    }
-    this.pluginManager = new Proxy({}, {
-      get() { throw new Error('remote preview must never touch pluginManager') },
+// The shared 0.2.14 carrier adapter: the handler gets a Peer, the installer stays a tripwire,
+// and there is no `connection` service to ask for a trust decision.
+const FakeCtx = class extends RouteFakeCtx {
+  constructor(options = {}) {
+    super({
+      tripwires: { pluginManager: 'remote preview must never touch pluginManager' },
+      ...options,
     })
-  }
-
-  on() { return () => {} }
-
-  effect(factory, label) {
-    this.effects.push({ label, disposer: factory() })
-    return () => {}
   }
 }
 
@@ -156,7 +142,9 @@ function routeFor(ctx, path) {
 
 async function activated(config = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-model-usage-remote-'))
-  const ctx = new FakeCtx(config.ctx ?? {})
+  // `'peer' in config` rather than a nullish default: NO_PEER is an explicit absence that
+  // must reach the handler as one, never as a defaulted owner.
+  const ctx = new FakeCtx({ peer: 'peer' in config ? config.peer : OWNER_PEER })
   await apply(ctx, { dataDir, ...config.row })
   return { ctx, dataDir }
 }
@@ -169,7 +157,7 @@ async function call(ctx, path, { method = 'POST', body, headers = {} } = {}) {
     headers: { 'content-type': 'application/json', ...headers },
   })
   const res = new FakeRes()
-  await routeFor(ctx, path).handler(req, res)
+  await ctx.dispatch(path, req, res)
   return { req, res }
 }
 
@@ -245,9 +233,15 @@ function mockTransport(responder) {
 test('apply registers both remote routes as exact routes and nothing else', async () => {
   const { ctx, dataDir } = await activated()
   try {
-    assert.equal(ctx.routes.length, 7, 'the five local/summary routes plus exactly two remote ones')
+    assert.equal(ctx.routes.length, 9, 'the five local/summary routes plus exactly four remote ones')
     assert.equal(routeFor(ctx, REMOTE_UPDATE_PREVIEW_PATH).kind, 'exact')
     assert.equal(routeFor(ctx, REMOTE_UPDATE_STATUS_PATH).kind, 'exact')
+    assert.ok(routeFor(ctx, REMOTE_RELEASES_PATH) !== undefined, 'the listing route is registered')
+    assert.ok(routeFor(ctx, REMOTE_RELEASE_PREVIEW_PATH) !== undefined, 'the release preview route is registered')
+    // Registered `auth: 'required'` and Peer-taking, every one of them: the remote facility
+    // gains no unauthenticated form when the fence moves onto the carrier.
+    for (const route of ctx.routes) assertRouteDeclaredProtected(route)
+    assert.equal(ctx.connection, undefined)
     assertNoNetwork('activation registers routes but never fetches')
   } finally {
     await rm(dataDir, { recursive: true, force: true })
@@ -258,7 +252,7 @@ test('remote preview is denied by default: 503 remote-disabled, no body read, no
   const { ctx, dataDir } = await activated()
   try {
     const { req, res } = await call(ctx, REMOTE_UPDATE_PREVIEW_PATH, {
-      body: { url: 'https://github.com/owner/repo/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz' },
+      body: { url: 'https://github.com/kliog/dsh-model-usage/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz' },
     })
     assert.equal(res.statusCode, 503)
     assert.deepEqual(json(res), {
@@ -277,20 +271,28 @@ test('remote preview is denied by default: 503 remote-disabled, no body read, no
   }
 })
 
-test('the trust fence runs before method, content type, configuration and any fetch', async () => {
-  for (const rejection of [401, 403]) {
-    const { ctx, dataDir } = await activated({ ctx: { rejection } })
+test('the owner fence runs before method, content type, configuration and any fetch', async () => {
+  // The strongest ordering claim in this file: not one byte of the remote facility is
+  // reachable by a caller who is not the admitted owner. No body read, no 415, no row-config
+  // lookup, no staging directory, no socket — and the refusal is this plugin's own 403
+  // document, never an unanswered response and never a carrier status.
+  for (const { label, peer } of REFUSALS) {
+    const { ctx, dataDir } = await activated({ peer })
     try {
       const { req, res } = await call(ctx, REMOTE_UPDATE_PREVIEW_PATH, {
-        body: { url: 'https://github.com/owner/repo/releases/download/v1/x.tgz' },
+        body: { url: 'https://github.com/kliog/dsh-model-usage/releases/download/v1/x.tgz' },
       })
-      assert.equal(res.statusCode, rejection)
-      assert.equal(res.body, undefined, 'an untrusted request gets no body at all')
-      assert.equal(req.reads, 0)
+      assertFenceRefused(res, `${label}: remote preview`)
+      assert.equal(req.reads, 0, `${label}: the body stayed unread`)
       const status = await call(ctx, REMOTE_UPDATE_STATUS_PATH, { method: 'GET', body: undefined })
-      assert.equal(status.res.statusCode, rejection)
-      assert.equal(status.res.body, undefined)
-      assertNoNetwork('a rejected request never reaches the remote facility')
+      assertFenceRefused(status.res, `${label}: remote status`)
+      const releases = await call(ctx, REMOTE_RELEASES_PATH, { body: { repo: 'kliog/dsh-model-usage' } })
+      assertFenceRefused(releases.res, `${label}: releases`)
+      const releasePreview = await call(ctx, REMOTE_RELEASE_PREVIEW_PATH, {
+        body: { repo: 'kliog/dsh-model-usage', tag: 'v1.0.0' },
+      })
+      assertFenceRefused(releasePreview.res, `${label}: release preview`)
+      assertNoNetwork('a refused request never reaches the remote facility')
     } finally {
       await rm(dataDir, { recursive: true, force: true })
     }
@@ -328,6 +330,19 @@ test('the capability status route is read-only and reports the off-by-default sh
       hosts: [...REMOTE_DEFAULT_HOSTS],
       maxBytes: REMOTE_MAX_BYTES_CEILING,
       timeoutMs: REMOTE_CONNECT_TIMEOUT_MS,
+      repos: [...DEFAULT_REMOTE_REPOS],
+      releasePaths: [
+        '/repos/{owner}/{repo}/releases',
+        '/repos/{owner}/{repo}/releases/tags/{tag}',
+      ],
+      releaseLimits: {
+        maxPages: RELEASES_MAX_PAGES,
+        perPage: RELEASES_PER_PAGE,
+        maxRows: RELEASES_MAX_ROWS,
+        maxAssets: RELEASES_MAX_ASSETS,
+        apiMaxBytes: RELEASES_API_MAX_BYTES,
+        sumsMaxBytes: RELEASES_SUMS_MAX_BYTES,
+      },
     })
     assert.equal(req.reads, 0, 'the capability GET reads no body')
     assert.equal(res.headers.get('Cache-Control'), 'no-store')
@@ -358,7 +373,7 @@ test('status flips to enabled only with the operator switch, and reports a proxy
       assert.equal(json(res).reason, 'proxy-unsupported')
       // Enabled + a configured proxy: the check refuses rather than bypassing it.
       const preview = await call(ctx, REMOTE_UPDATE_PREVIEW_PATH, {
-        body: { url: 'https://github.com/owner/repo/releases/download/v1/x.tgz' },
+        body: { url: 'https://github.com/kliog/dsh-model-usage/releases/download/v1/x.tgz' },
       })
       assert.equal(preview.res.statusCode, 502)
       assert.equal(json(preview.res).error, 'proxy-unsupported')
@@ -384,7 +399,7 @@ test('the remote route accepts exactly {url} and the local route exactly {path}'
     for (const body of [
       undefined, '', 'not-json', [], {},
       { path: '/tmp/x.tgz' },
-      { url: 'https://github.com/owner/repo/releases/download/v1/x.tgz', path: '/tmp/x.tgz' },
+      { url: 'https://github.com/kliog/dsh-model-usage/releases/download/v1/x.tgz', path: '/tmp/x.tgz' },
       { url: 1 },
       { url: {} },
     ]) {
@@ -395,14 +410,14 @@ test('the remote route accepts exactly {url} and the local route exactly {path}'
     }
 
     const contentType = await call(ctx, REMOTE_UPDATE_PREVIEW_PATH, {
-      body: { url: 'https://github.com/owner/repo/releases/download/v1/x.tgz' },
+      body: { url: 'https://github.com/kliog/dsh-model-usage/releases/download/v1/x.tgz' },
       headers: { 'content-type': 'text/plain' },
     })
     assert.equal(contentType.res.statusCode, 415)
     assert.equal(json(contentType.res).error, 'unsupported-media-type')
 
     const oversized = await call(ctx, REMOTE_UPDATE_PREVIEW_PATH, {
-      body: { url: `https://github.com/owner/repo/releases/download/v1/${'x'.repeat(4200)}.tgz` },
+      body: { url: `https://github.com/kliog/dsh-model-usage/releases/download/v1/${'x'.repeat(4200)}.tgz` },
     })
     assert.equal(oversized.res.statusCode, 413)
     assert.equal(json(oversized.res).error, 'too-large')
@@ -423,7 +438,7 @@ test('a remote address never reaches the local preview route and a local path ne
     // Local POST carrying a URL: refused by the unchanged {path}-only contract,
     // so no client-side "GitHub URL" can ever be steered into the file reader.
     const localWithUrl = await call(ctx, LOCAL_UPDATE_PREVIEW_PATH, {
-      body: { url: 'https://github.com/owner/repo/releases/download/v1/x.tgz' },
+      body: { url: 'https://github.com/kliog/dsh-model-usage/releases/download/v1/x.tgz' },
     })
     assert.equal(localWithUrl.res.statusCode, 400)
     assert.equal(json(localWithUrl.res).error, 'invalid-request')
@@ -442,7 +457,7 @@ test('a remote address never reaches the local preview route and a local path ne
 // 3. Trusted host gating: address policy and resolved-address fence
 // ---------------------------------------------------------------------------
 
-const ASSET_URL = 'https://github.com/owner/repo/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz'
+const ASSET_URL = 'https://github.com/kliog/dsh-model-usage/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz'
 const ASSET_HOSTS = [...REMOTE_DEFAULT_HOSTS]
 
 function refusal(fn) {
@@ -458,7 +473,7 @@ test('the address policy accepts exactly an https release-asset download on an a
   assert.deepEqual(classifyRemoteUrl(ASSET_URL, { hosts: ASSET_HOSTS }), {
     href: ASSET_URL,
     host: 'github.com',
-    path: '/owner/repo/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz',
+    path: '/kliog/dsh-model-usage/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz',
   })
 
   // The asset store is the only other default host and is not shape-restricted.
@@ -471,7 +486,7 @@ test('the address policy accepts exactly an https release-asset download on an a
   // request href but are never part of the path the response echoes.
   const signed = classifyRemoteUrl(`${ASSET_URL}?token=secret#frag`, { hosts: ASSET_HOSTS })
   assert.equal(signed.href, `${ASSET_URL}?token=secret`)
-  assert.equal(signed.path, '/owner/repo/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz')
+  assert.equal(signed.path, '/kliog/dsh-model-usage/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz')
   assert.equal(signed.href.includes('#'), false)
 
   // A redirect hop is judged on https + allow-listed host only, because the
@@ -484,9 +499,9 @@ test('the address policy accepts exactly an https release-asset download on an a
 
 test('the address policy refuses a wrong scheme, port, credentials, IP literal, local name and foreign host', () => {
   const cases = [
-    [`http://github.com/owner/repo/releases/download/v1/x.tgz`, 'invalid-url', 'https only'],
-    ['https://github.com:8443/owner/repo/releases/download/v1/x.tgz', 'invalid-url', 'non-default port'],
-    ['https://user:pass@github.com/owner/repo/releases/download/v1/x.tgz', 'invalid-url', 'access information'],
+    [`http://github.com/kliog/dsh-model-usage/releases/download/v1/x.tgz`, 'invalid-url', 'https only'],
+    ['https://github.com:8443/kliog/dsh-model-usage/releases/download/v1/x.tgz', 'invalid-url', 'non-default port'],
+    ['https://user:pass@github.com/kliog/dsh-model-usage/releases/download/v1/x.tgz', 'invalid-url', 'access information'],
     ['https://140.82.112.3/x.tgz', 'invalid-url', 'bare IP'],
     ['https://github.local/x.tgz', 'invalid-url', 'local-only suffix'],
     ['https://evil.example/x.tgz', 'invalid-url', 'host not allow-listed'],
@@ -494,7 +509,7 @@ test('the address policy refuses a wrong scheme, port, credentials, IP literal, 
     ['https://objects.githubusercontent.com/x.zip', 'invalid-url', 'not a tarball'],
     ['not a url', 'invalid-url', 'not a URL'],
     [`https://github.com/${'x'.repeat(REMOTE_URL_LIMIT)}.tgz`, 'invalid-url', 'over the URL limit'],
-    ['https://github.com/owner/repo/releases/download/v1/x\n.tgz', 'invalid-url', 'control character'],
+    ['https://github.com/kliog/dsh-model-usage/releases/download/v1/x\n.tgz', 'invalid-url', 'control character'],
   ]
   for (const [url, expectedCode, label] of cases) {
     const refused = refusal(() => classifyRemoteUrl(url, { hosts: ASSET_HOSTS }))
@@ -508,13 +523,13 @@ test('a github.com page, release page or source archive is refused as unsupporte
   // of being guessed at. The trailing-slash form falls through to the generic
   // non-archive refusal, which is the same "not this" answer with a plainer code.
   for (const [url, code] of [
-    ['https://github.com/owner/repo', 'unsupported-form'],
-    ['https://github.com/owner/repo/releases', 'unsupported-form'],
-    ['https://github.com/owner/repo/releases/', 'unsupported-form'],
-    ['https://github.com/owner/repo/releases/download/v1/x.zip', 'unsupported-form'],
-    ['https://github.com/owner/repo/archive/refs/tags/v1.0.0.tgz', 'unsupported-form'],
-    ['https://github.com/owner/repo/archive/v1.0.0.tgz', 'unsupported-form'],
-    ['https://github.com/owner/repo/', 'invalid-url'],
+    ['https://github.com/kliog/dsh-model-usage', 'unsupported-form'],
+    ['https://github.com/kliog/dsh-model-usage/releases', 'unsupported-form'],
+    ['https://github.com/kliog/dsh-model-usage/releases/', 'unsupported-form'],
+    ['https://github.com/kliog/dsh-model-usage/releases/download/v1/x.zip', 'unsupported-form'],
+    ['https://github.com/kliog/dsh-model-usage/archive/refs/tags/v1.0.0.tgz', 'unsupported-form'],
+    ['https://github.com/kliog/dsh-model-usage/archive/v1.0.0.tgz', 'unsupported-form'],
+    ['https://github.com/kliog/dsh-model-usage/', 'invalid-url'],
   ]) {
     const refused = refusal(() => classifyRemoteUrl(url, { hosts: ASSET_HOSTS }))
     assert.equal(refused.status, 400, url)
@@ -684,7 +699,7 @@ test('a verified remote archive yields a file: spec for this Host\'s own private
       source: {
         kind: REMOTE_UPDATE_SOURCE_KIND,
         host: 'github.com',
-        path: '/owner/repo/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz',
+        path: '/kliog/dsh-model-usage/releases/download/v1.0.0/local-dsh-model-usage-1.0.0.tgz',
       },
       archive: { filename, bytes: body.length, sha256, reused: false },
     })
@@ -948,4 +963,3 @@ test('the host has exactly one outbound call site, reached only from the explici
   assert.equal(applyBody.includes('transport'), false, 'the production route never accepts an injected transport')
   assert.ok(applyBody.includes('join(dataDir, REMOTE_STAGING_DIR_NAME)'), 'staging is below this plugin\'s own data directory')
 })
-

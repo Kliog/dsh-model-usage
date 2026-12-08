@@ -1,5 +1,12 @@
 # 0.2.11 local update — implemented contract (0.2.2 flow, 0.2.7 versions modal, 0.2.8 grain, 0.2.9 opt-in remote source, 0.2.10 source-manager modal + layered sub-dialogs, 0.2.11 explicit sources only + one footer Check + required `dir`)
 
+> **0.2.14, 0.2.15 and 0.2.16 move nothing on this surface.** 0.2.14 re-based the same Client onto DSH
+> `0.2.3-alpha.3` and moved the Host's fence onto carrier admission; 0.2.15 is a chart-interaction patch
+> and 0.2.16 a chart-styling patch, so neither changes any route, refusal code or storage key described
+> below. Everything here is still the
+> shipped 0.2.11 → 0.2.14 contract; what 0.2.15 and 0.2.16 themselves have and have not been shown to do is
+> stated in `README.md` and `docs/UPGRADE.md`.
+
 > **Status: implemented and verified offline.** The button, preview route, and
 > native-RPC call described here shipped in 0.2.2 and are retained unchanged by
 > 0.2.3–0.2.11. **0.2.6 added one thing beside them**: an authenticated, read-only
@@ -80,7 +87,7 @@ remove-then-install rollback are untouched.
 | Storage | browser `localStorage`, one key: `dshmu.update.sources.v1` — **reused by 0.2.11, no second key, no migration step** |
 | Shape | `{ "version": 1, "items": [ "<address>", … ] }` |
 | Bound | at most 20 rows; host directory / archive path ≤4096 chars, `https` archive URL ≤2048 chars |
-| Seeded by | **nobody.** No row is ever added automatically — not the default artifacts root, not the Host's own scan root, not `metadata.allowedRoots` (those render only as an explicit `添加此目录` / `data-dshmu-source-action="suggest-add"` click) |
+| Seeded by | **nobody.** No row is ever added automatically — not the default artifacts root, not the Host's own scan root, not `metadata.allowedRoots` (those are reachable only through the explicit local-browse layer since 0.2.13 — `data-dshmu-browse-action="list"` then `"choose"`, which fills the input only; the 0.2.11 `添加此目录` / `data-dshmu-source-action="suggest-add"` button is removed and allowedRoots are never auto-added) |
 | Accepted | absolute DSH host **directory** (kind `dir`, checked through `versions?dir=`); absolute DSH host path ending `.tgz` (kind `archive` — a `.tar.gz` spelling is invalid here because the Host previews only the `<allowed root>/v<semver>/local-dsh-model-usage-<same semver>.tgz` layout, with a matching `SHA256SUMS.txt`); `https://` archive address ending `.tgz` / `.tar.gz` (kind `remote`, unchanged) |
 | Refused | credentials (`user:pass@`), `?query`, `#fragment`, whitespace/control chars, non-`https`, non-archive shape — refused and counted, **never persisted**, re-validated again after every read; invalid stored entries are dropped and counted on load |
 | Staleness | editing or deleting a row drops exactly that source's merged result rows (`data-dshmu-source-value` on both row kinds) |

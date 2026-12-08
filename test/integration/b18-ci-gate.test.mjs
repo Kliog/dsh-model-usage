@@ -94,13 +94,13 @@ test('b18: --decide reports the reason, so a skipped upload is visible rather th
   const say = (eventName, ref, releaseTag) => decide(predicate, { eventName, ref, releaseTag })
   assert.equal(say('pull_request', 'refs/pull/9/merge', true), false)
   assert.equal(say('push', 'refs/heads/main', true), false)
-  assert.equal(say('workflow_dispatch', 'refs/tags/v0.2.12', true), false)
-  assert.equal(say('push', 'refs/tags/v0.2.12', false), false)
-  assert.equal(say('push', 'refs/tags/v0.2.12', true), true)
+  assert.equal(say('workflow_dispatch', 'refs/tags/v0.2.13', true), false)
+  assert.equal(say('push', 'refs/tags/v0.2.13', false), false)
+  assert.equal(say('push', 'refs/tags/v0.2.13', true), true)
   // a CI context hands step outputs over as strings: 'false' must not read as truthy and open the gate
-  assert.equal(say('push', 'refs/tags/v0.2.12', 'false'), false)
+  assert.equal(say('push', 'refs/tags/v0.2.13', 'false'), false)
   assert.equal(say('pull_request', 'refs/pull/9/merge', 'true'), false)
-  assert.equal(say('push', 'refs/tags/v0.2.12', 'true'), true)
+  assert.equal(say('push', 'refs/tags/v0.2.13', 'true'), true)
 })
 
 // ---------------------------------------------------------------------------
@@ -199,7 +199,7 @@ for (const mutant of MUTANTS) {
 // ---------------------------------------------------------------------------
 
 const ctx = (over = {}) => ({
-  github: { event_name: 'push', ref: 'refs/tags/v0.2.12', ...over.github },
+  github: { event_name: 'push', ref: 'refs/tags/v0.2.13', ...over.github },
   steps: { meta: { outputs: { releaseTag: 'true', ...over.outputs } } },
 })
 
@@ -210,7 +210,13 @@ test('b18: expression interpreter covers exactly the grammar the workflow uses',
   assert.equal(run("github.ref != 'refs/heads/main'", { github: { ref: 'refs/heads/main' } }), false)
   assert.equal(run("!(github.event_name == 'push')", { github: { event_name: 'pull_request' } }), true)
   assert.equal(run("contains(github.ref, 'tags') || contains(github.ref, 'heads')"), true)
-  assert.equal(run("endsWith(github.ref, '.12')"), true)
+  // Derived from the fixture ref instead of a hard-coded '.12': a literal tail here silently
+  // tracked whichever version the fixture happened to use, and a bump made this assertion
+  // describe the previous release. Positive case comes from ctx(), negative case is fixed.
+  const refTail = ctx().github.ref.replace(/^[^.]*(?=\.)/, '')
+  assert.ok(refTail.startsWith('.') && refTail.length > 1, `fixture ref tail is unusable: "${refTail}"`)
+  assert.equal(run(`endsWith(github.ref, '${refTail}')`), true)
+  assert.equal(run("endsWith(github.ref, '.99')"), false)
   assert.equal(run("github.event_name == 'push' || github.event_name == 'pull_request'", { github: { event_name: 'pull_request' } }), true)
   assert.equal(run("steps.meta.outputs.releaseTag == 'true'", { outputs: { releaseTag: 'false' } }), false)
 })
@@ -283,9 +289,9 @@ const GATE_TRIGGERS = [
     gate: 'skipped', reason: 'is not a version tag push' },
   { name: 'pull_request from a fork', event: 'pull_request', ref: 'refs/pull/9/merge', releaseTag: 'false',
     gate: 'skipped', reason: 'is validation only' },
-  { name: 'workflow_dispatch pinned to the tag', event: 'workflow_dispatch', ref: 'refs/tags/v0.2.12',
+  { name: 'workflow_dispatch pinned to the tag', event: 'workflow_dispatch', ref: 'refs/tags/v0.2.13',
     releaseTag: 'true', gate: 'skipped', reason: 'is validation only' },
-  { name: 'push of the version tag', event: 'push', ref: 'refs/tags/v0.2.12', releaseTag: 'true',
+  { name: 'push of the version tag', event: 'push', ref: 'refs/tags/v0.2.13', releaseTag: 'true',
     gate: 'planned', reason: 'version tag push, all checks passed' },
 ]
 

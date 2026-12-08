@@ -40,6 +40,8 @@ import {
   DIST_HOST, PACKAGE_ID, TMP_ROOT, ROOT, loadHost, makeFakeCtx, mockRes, parseJson, tempDshHome,
 } from './helpers.mjs'
 import { PACKAGE_VERSION } from './artifacts-paths.mjs'
+const RELEASES_PATH = '/api/dsh-model-usage/remote-update/releases'
+const RELEASE_PREVIEW_PATH = '/api/dsh-model-usage/remote-update/release-preview'
 
 const VERSIONS_PATH = '/api/dsh-model-usage/local-update/versions'
 const METADATA_PATH = '/api/dsh-model-usage/local-update/metadata'
@@ -161,11 +163,14 @@ test('b10 docs pin the explicit `dir` contract and the metadata route', () => {
   }
 })
 
-test('host registers exactly the seven 0.2.11 routes, including metadata', { skip: hostReady ? false : skip }, async t => {
+test('host registers exactly the nine retained-0.2.11 plus 0.2.13 release routes', { skip: hostReady ? false : skip }, async t => {
   const { ctx } = await hostWith(t, {})
   const paths = ctx.__routes.map(r => r?.path).sort()
+  // 0.2.13 = 7 retained + 2 new, as an EXACT set: a tenth route is a new capability and a lost
+  // retained route is a regression, and a subset test would call both of those "fine".
   const expected = [SUMMARY_PATH, PREVIEW_PATH, LATEST_PATH, VERSIONS_PATH, METADATA_PATH,
-    '/api/dsh-model-usage/remote-update/preview', '/api/dsh-model-usage/remote-update/status'].sort()
+    '/api/dsh-model-usage/remote-update/preview', '/api/dsh-model-usage/remote-update/status',
+    RELEASES_PATH, RELEASE_PREVIEW_PATH].sort()
   if (JSON.stringify(paths) !== JSON.stringify(expected)) {
     throw new Error(`route set changed: got ${JSON.stringify(paths)} want ${JSON.stringify(expected)}`)
   }

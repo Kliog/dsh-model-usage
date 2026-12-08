@@ -50,7 +50,7 @@ import {
   LOCAL_UPDATE_PREVIEW_PATH,
   LOCAL_UPDATE_VERSIONS_PATH,
   REMOTE_UPDATE_PREVIEW_PATH,
-  REMOTE_UPDATE_STATUS_PATH,
+  REMOTE_UPDATE_STATUS_PATH, REMOTE_RELEASES_PATH, REMOTE_RELEASE_PREVIEW_PATH,
   SUMMARY_PATH,
   allowedArtifactRoots,
   apply,
@@ -58,6 +58,8 @@ import {
   previewLocalUpdate,
   resolveExplicitArtifactRoot,
 } from '../../src/host/index.js'
+
+import { OWNER_PEER, REFUSALS, RouteFakeCtx, assertFenceRefused } from './route-harness.js'
 
 const CURRENT_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version
 const [MAJOR, MINOR, PATCH] = CURRENT_VERSION.split('-')[0].split('.').map(Number)
@@ -70,34 +72,14 @@ const ARCHIVE_NAME = version => `local-dsh-model-usage-${version}.tgz`
 // Harness: fake context, temp roots, hand-built archives (no real packages)
 // ---------------------------------------------------------------------------
 
-class FakeCtx {
-  constructor({ rejection = undefined, warnings = [] } = {}) {
-    this.effects = []
-    this.routes = []
-    this.rejection = rejection
-    this.warnings = warnings
-    this.logger = { warn: (message) => { this.warnings.push(String(message)) } }
-    this.connection = { requestRejection: () => this.rejection }
-    this.webServer = {
-      register: (route) => {
-        this.routes.push(route)
-        return () => {
-          const index = this.routes.indexOf(route)
-          if (index >= 0) this.routes.splice(index, 1)
-        }
-      },
-    }
-    // No local-update route may reach the installer or any other service.
-    this.pluginManager = new Proxy({}, {
-      get() { throw new Error('a local update route must never touch pluginManager') },
+// The shared 0.2.14 carrier adapter: a Peer in, the installer behind a tripwire, and no
+// `connection` service at all — no local-update route may reach either.
+const FakeCtx = class extends RouteFakeCtx {
+  constructor(options = {}) {
+    super({
+      tripwires: { pluginManager: 'a local update route must never touch pluginManager' },
+      ...options,
     })
-  }
-
-  on() { return () => {} }
-
-  effect(factory, label) {
-    this.effects.push({ label, disposer: factory() })
-    return () => {}
   }
 }
 
@@ -157,7 +139,7 @@ async function call(ctx, path, { method = 'GET', url, headers, body } = {}) {
     body: body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body),
   })
   const res = new FakeRes()
-  await routeFor(ctx, path).handler(req, res)
+  await ctx.dispatch(path, req, res)
   return { req, res }
 }
 
@@ -182,11 +164,11 @@ async function tempRoot(prefix = 'dsh-mu-11-root-') {
  * Activate with `roots` as the row-config artifact root unless overridden, so a
  * test can never reach the real workspace by accident.
  * @param {Record<string, unknown>} [config]
- * @param {{ rejection?: number, warnings?: string[] }} [overrides]
+ * @param {{ peer?: { principal?: { kind?: string } } | null, warnings?: string[] }} [overrides]
  */
-async function activated(config = {}, { rejection, warnings } = {}) {
+async function activated(config = {}, { peer = OWNER_PEER, warnings } = {}) {
   const dataDir = await tempRoot('dsh-mu-11-data-')
-  const ctx = new FakeCtx({ rejection, warnings })
+  const ctx = new FakeCtx({ peer, warnings })
   await apply(ctx, { dataDir, ...config })
   return { ctx, dataDir }
 }
@@ -378,20 +360,25 @@ test('local-update/latest is retired for every method and touches nothing', asyn
   })
 })
 
-test('the retired path is refused by the trust fence before it says 410', async () => {
+test('the retired path is refused by the owner fence before it says 410', async () => {
   const { ctx, dataDir } = await activated({})
   try {
-    for (const rejection of [401, 403]) {
-      const fenced = new FakeCtx({ rejection })
+    for (const { label, peer } of REFUSALS) {
+      const fenced = new FakeCtx({ peer })
       await apply(fenced, { dataDir: await tempRoot('dsh-mu-11-data-') })
       try {
         const { res } = await call(fenced, LOCAL_UPDATE_LATEST_PATH)
-        assert.equal(res.statusCode, rejection, 'an unauthenticated request gets the fence, not the retirement body')
-        assert.equal(res.body, undefined)
+        // 410 is the owner's answer only. A stranger gets the fence, so the retirement of a
+        // path is never a way to probe the host, and never an unauthenticated route either.
+        assertFenceRefused(res, `${label}: retired latest`)
+        assert.equal(String(res.body).includes('retired'), false, 'the retirement body stays private')
       } finally {
         for (const effect of fenced.effects) effect.disposer()
       }
     }
+    // And the owner still gets 410: the fence did not swallow the behaviour.
+    const owner = await call(ctx, LOCAL_UPDATE_LATEST_PATH)
+    assert.equal(owner.res.statusCode, 410)
   } finally {
     await teardown({ ctx, dataDir })
   }
@@ -660,14 +647,16 @@ test('metadata is correct while every artifact directory is gone or unreadable',
 
 test('metadata and the listing are GET-only and fenced first', async () => {
   await withPopulatedRoot(async ({ root }) => {
-    for (const rejection of [401, 403]) {
-      const fenced = await activated({ localUpdateArtifactRoot: root }, { rejection })
+    for (const { label, peer } of REFUSALS) {
+      const fenced = await activated({ localUpdateArtifactRoot: root }, { peer })
       try {
         for (const [path, helper] of [[LOCAL_UPDATE_METADATA_PATH, metadata], [LOCAL_UPDATE_VERSIONS_PATH, ctx => list(ctx, root)]]) {
           const { req, res } = await helper(fenced.ctx)
-          assert.equal(res.statusCode, rejection, `${path} fence`)
-          assert.equal(res.body, undefined, 'the fence answers verbatim, with no JSON body')
-          assert.equal(req.reads, 0)
+          assertFenceRefused(res, `${label}: ${path}`)
+          // A refusal is the fence's own document, never an empty response and never a 405:
+          // the method check sits behind it, and the body was never read.
+          assert.equal(req.reads, 0, `${label}: ${path} left the body unread`)
+          assert.equal(res.headers.get('Allow'), undefined, `${label}: ${path} refused before 405`)
         }
       } finally {
         await teardown(fenced)
@@ -726,12 +715,12 @@ test('metadata names only the roots, never their contents', async () => {
 // 6. Unchanged neighbours: no implicit call can reach them either
 // ---------------------------------------------------------------------------
 
-test('the route table is exactly the seven documented paths', async () => {
+test('the route table is exactly the nine documented paths', async () => {
   const { ctx, dataDir } = await activated({})
   try {
     assert.deepEqual([...ctx.routes.map(route => route.path)].sort(), [
       LOCAL_UPDATE_LATEST_PATH, LOCAL_UPDATE_METADATA_PATH, LOCAL_UPDATE_PREVIEW_PATH,
-      LOCAL_UPDATE_VERSIONS_PATH, REMOTE_UPDATE_PREVIEW_PATH, REMOTE_UPDATE_STATUS_PATH, SUMMARY_PATH,
+      LOCAL_UPDATE_VERSIONS_PATH, REMOTE_UPDATE_PREVIEW_PATH, REMOTE_UPDATE_STATUS_PATH, REMOTE_RELEASES_PATH, REMOTE_RELEASE_PREVIEW_PATH, SUMMARY_PATH,
     ].sort())
     for (const route of ctx.routes) assert.equal(route.kind, 'exact', `${route.path} stays an exact route`)
   } finally {
@@ -764,7 +753,7 @@ test('nothing on this side installs, writes, spawns, or reaches the network', as
       // The remote surface is still off by default and still answers on its own path.
       const remote = await call(ctx, REMOTE_UPDATE_PREVIEW_PATH, {
         method: 'POST',
-        body: { url: 'https://github.com/owner/repo/releases/download/v9.9.9/local-dsh-model-usage-9.9.9.tgz' },
+        body: { url: 'https://github.com/kliog/dsh-model-usage/releases/download/v9.9.9/local-dsh-model-usage-9.9.9.tgz' },
       })
       assert.equal(remote.res.statusCode, 503, 'remote preview stays disabled until the operator enables it')
       assert.equal(json(remote.res).error, 'remote-disabled')

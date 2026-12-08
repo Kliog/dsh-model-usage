@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @local/dsh-model-usage 0.2.12 — build, base-check & pack script.
+ * @local/dsh-model-usage 0.2.16 — build, base-check & pack script.
  *
  *   node scripts/build.mjs --base-only  # scaffold/metadata/isolation check; no sources needed
  *   node scripts/build.mjs              # validate sources, assemble dist/
@@ -81,6 +81,10 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
+import {
+  DSH_TARGET_VERSION, ENGINES_DSH, HOST_FENCE, RELEASED_FLOOR as BASELINE_FLOOR,
+  SHIPPED_HISTORY as BASELINE_HISTORY, auditEnginesRange, isClosedUpperBound, isPinnedOrClosed,
+} from './compat-baseline.mjs'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
@@ -100,7 +104,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * Per-version history (0.1.0 … 0.2.10 archives and their published checksums) is still
  * verified by the explicit entry point `scripts/history-check.mjs`, never by this build.
  */
-const RELEASED_FLOOR = '0.2.11'
+const RELEASED_FLOOR = BASELINE_FLOOR
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const EXPECTED_VERSION = pkg.version
 const RELEASE_SEMVER = /^\d+\.\d+\.\d+$/
@@ -236,6 +240,12 @@ function stripHostComments(text) {
     .join('\n')
 }
 
+/**
+ * The seven routes frozen at 0.2.11 and retained by every later release. An entry leaves this
+ * list only through a commit that also proves the route still answers — retirement is a
+ * behaviour change, not a vocabulary change (`local-update/latest` stays listed because it stays
+ * registered and answers 410).
+ */
 const HOST_ROUTES_0211 = [
   '/api/dsh-model-usage/local-update/latest',
   '/api/dsh-model-usage/local-update/metadata',
@@ -246,19 +256,41 @@ const HOST_ROUTES_0211 = [
   '/api/dsh-model-usage/summary',
 ]
 
+/**
+ * 0.2.13 adds exactly TWO routes, both POST-only, both behind the same connection fence, both
+ * reachable only from an explicit Check on a saved `repo` row — there is no GET form of either,
+ * so no image tag, prefetch or page load can reach them. A tenth route is a new capability and
+ * must be a deliberate edit here, with the b16/b17 sets and the docs moving with it.
+ */
+const HOST_ROUTES_0213 = [
+  '/api/dsh-model-usage/remote-update/releases',
+  '/api/dsh-model-usage/remote-update/release-preview',
+]
+
+const HOST_ROUTES = [...HOST_ROUTES_0211, ...HOST_ROUTES_0213]
+
 function verifyHostSurface() {
   if (!existsSync(SRC_HOST)) return // reported by the host-source section
   const hostText = readFileSync(SRC_HOST, 'utf8')
   const routeLiteral = /['"`](\/api\/dsh-model-usage[A-Za-z0-9/_-]*)['"`]/g
   const routes = [...new Set([...hostText.matchAll(routeLiteral)].map(m => m[1]))].sort()
-  const extra = routes.filter(r => !HOST_ROUTES_0211.includes(r))
-  const missing = HOST_ROUTES_0211.filter(r => !routes.includes(r))
+  const extra = routes.filter(r => !HOST_ROUTES.includes(r))
+  const missing = HOST_ROUTES.filter(r => !routes.includes(r))
   need(extra.length === 0,
     `host surface gate: src/host/index.js serves unknown route(s) — a new endpoint is a new capability: ${extra.join(', ')}`)
   need(missing.length === 0,
-    `host surface gate: src/host/index.js must keep the seven routes frozen at 0.2.11 (retained by ${EXPECTED_VERSION}): missing ${missing.join(', ')}`)
+    `host surface gate: src/host/index.js must serve exactly the seven routes frozen at 0.2.11 plus the two explicit GitHub Releases routes of ${EXPECTED_VERSION}: missing ${missing.join(', ')}`)
+  need(routes.length === HOST_ROUTES.length,
+    `host surface gate: the host route set must be ${HOST_ROUTES.length} paths for ${EXPECTED_VERSION}, found ${routes.length}`)
   for (const code of ['dir-required', 'dir-invalid', 'dir-not-allowed', 'dir-unavailable', 'versions-failed']) {
     need(hostText.includes(code), `host surface gate: the versions scan must answer the '${code}' refusal frozen at 0.2.11`)
+  }
+  // 0.2.13's own additions, named rather than counted: a repo source that silently lost its
+  // allow-list or its digest cross-check would still pass a route-count check alone.
+  for (const token of ['remoteUpdateAllowedRepos', 'repo-not-allowed', 'release-assets.githubusercontent.com',
+    'api.github.com', 'sums-entry-missing', 'version-mismatch']) {
+    need(hostText.includes(token),
+      `host surface gate: 0.2.13 must keep the trust token '${token}' in src/host/index.js (repo allow-list, refusal code, asset redirect host, fixed API host, sums cross-check, tag/manifest identity)`)
   }
   need(/\b410\b/.test(hostText), 'host surface gate: GET local-update/latest must be retired with a 410 answer')
   need(/['"]dir['"]|searchParams\.get\(['"]dir['"]\)/.test(hostText),
@@ -269,6 +301,36 @@ function verifyHostSurface() {
   for (const keep of ['remoteUpdateEnabled', 'remoteUpdateAllowedHosts', 'remoteUpdateMaxBytes',
     'remoteUpdateTimeoutMs', 'digest-mismatch', 'localUpdateCheck', 'SHA256SUMS.txt']) {
     need(hostText.includes(keep), `host surface gate: the retained trust token '${keep}' is gone from src/host/index.js`)
+  }
+  // 0.2.14 fence: the carrier admits the peer and the route declares `auth: 'required'`.
+  // `connection.requestRejection` was removed from DSH's connection service (upgrade guide
+  // v0.2.2-rc.2/connection-page-peer, live from HOST_FENCE.removedIn), and 0.2.14 keeps NO
+  // fallback: the fence reads the admitted Peer and refuses otherwise. Counting `auth: 'required'`
+  // with its trailing comma keeps prose mentions in the header comments from satisfying the gate.
+  const fenced = (hostText.match(new RegExp(HOST_FENCE.registrationToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length
+  need(fenced === HOST_ROUTES.length,
+    `host fence gate: every exact route must register with ${HOST_FENCE.registrationToken} — found ${fenced} for ${HOST_ROUTES.length} routes (the carrier denies a required route with no admitted peer by answering 503, so an unfenced registration is a trust regression, not a style choice)`)
+  need(HOST_FENCE.requiredRegistrations === HOST_ROUTES.length,
+    `host fence gate: scripts/compat-baseline.mjs declares ${HOST_FENCE.requiredRegistrations} fenced routes but the frozen route set is ${HOST_ROUTES.length} — reconcile the baseline with HOST_ROUTES`)
+  const exactKind = (hostText.match(/kind:\s*'exact'/g) ?? []).length
+  need(exactKind >= HOST_ROUTES.length,
+    `host fence gate: expected at least ${HOST_ROUTES.length} "${HOST_FENCE.routeKind}" registrations, found ${exactKind}`)
+  for (const token of HOST_FENCE.modernRequired) {
+    need(hostText.includes(token),
+      `host fence gate: the modern fence must use '${token}' in src/host/index.js (owner-principal refusal is the shipped dsh-host-open-in-app pattern)`)
+  }
+  const fenceSites = (hostText.match(new RegExp(`\\b${HOST_FENCE.fenceFunction}\\(`, 'g')) ?? []).length
+  need(fenceSites >= HOST_FENCE.fenceCallSitesMin + 1,
+    `host fence gate: ${HOST_FENCE.fenceFunction}() must be defined and called at least ${HOST_FENCE.fenceCallSitesMin} times to cover ${HOST_ROUTES.length} routes, found ${fenceSites} occurrences`)
+  for (const dead of HOST_FENCE.forbiddenCalls) {
+    need(!hostText.includes(dead),
+      `host fence gate: the host still calls ${dead} — this runtime admits the peer itself (see ${HOST_FENCE.guide}); a second trust decision on an admitted request is not a fallback, it is a bypass`)
+  }
+  {
+    const injectLine = /export const inject = \[([^\]]*)\]/.exec(hostText)
+    const declared = injectLine === null ? null : injectLine[1].split(',').map(s => s.trim().replace(/['"]/g, '')).filter(Boolean)
+    need(declared !== null && declared.join(',') === HOST_FENCE.hostInject.join(','),
+      `host fence gate: src/host/index.js must declare inject = [${HOST_FENCE.hostInject.map(s => `'${s}'`).join(', ')}] (no auth surface is touched, so no \`connection\` edge), got ${JSON.stringify(declared)}`)
   }
   // No new module capability, and never a child process.
   const importsOf = (text) => [...new Set([...text.matchAll(/^\s*import\s+(?:type\s+)?[^'"]*['"]([^'"]+)['"]/gm)].map(m => m[1]))]
@@ -379,8 +441,15 @@ need(ARTIFACTS === join(ROOT, 'artifacts', `v${pkg.version}`) && TARBALL_NAME ==
 need(compareSemver(pkg.version, RELEASED_FLOOR) > 0,
   `package.json: version must stay strictly above the already released ${RELEASED_FLOOR}; ${pkg.version} is not`)
 need(pkg.private === true, 'package.json: private must stay true (trial package)')
-need(pkg.engines?.dsh === '>=0.2.2-0 <0.3.0',
-  'package.json: engines.dsh must declare ">=0.2.2-0 <0.3.0" (covers the 0.2.2-rc prereleases; validated at install and startup)')
+need(pkg.engines?.dsh === ENGINES_DSH,
+  `package.json: engines.dsh must equal scripts/compat-baseline.mjs ENGINES_DSH (${ENGINES_DSH}), got ${JSON.stringify(pkg.engines?.dsh)} — one source of truth; widen the baseline only with measured evidence, never to make an install succeed`)
+need(isPinnedOrClosed(pkg.engines?.dsh ?? ''),
+  `package.json: engines.dsh ${JSON.stringify(pkg.engines?.dsh)} must pin one version or close its upper bound against prereleases (DSH evaluates with includePrerelease, so "<0.3.0" still admits 0.3.0-alpha.1)`)
+{
+  const rangeErrors = auditEnginesRange(pkg.engines?.dsh ?? '', DSH_TARGET_VERSION)
+  need(rangeErrors.length === 0,
+    `package.json: engines.dsh ${JSON.stringify(pkg.engines?.dsh)} is not a truthful declaration for ${DSH_TARGET_VERSION}: ${rangeErrors.join('; ')}`)
+}
 need(pkg.type === 'module', 'package.json: type must be "module"')
 need(pkg.dsh?.bundle?.patch === './cordis.patch.yml', 'package.json: dsh.bundle.patch must point at ./cordis.patch.yml')
 need(pkg.dsh?.client?.platform === 'web', 'package.json: dsh.client.platform must be "web"')
@@ -406,8 +475,18 @@ const patchProse = patchText.replace(/[#\s]+/g, ' ')
 // comment was first written for. Derived from package.json, so it cannot go stale.
 need(patchProse.includes(EXPECTED_VERSION),
   `cordis.patch.yml: comment must name the version being released (${EXPECTED_VERSION})`)
-need(/never enable 0\.1\.0, 0\.2\.0, 0\.2\.1, 0\.2\.2, 0\.2\.3, 0\.2\.4, 0\.2\.5, 0\.2\.6, 0\.2\.7, 0\.2\.8,\s*0\.2\.9, 0\.2\.10, 0\.2\.11 and 0\.2\.12/i.test(patchProse),
-  'cordis.patch.yml: comment must warn that 0.1.0 … 0.2.10 and 0.2.11 are never enabled together')
+// The warning must name every version that has ever shipped, in order, and must end with the
+// version being released. Derived from `package.json` + the published history below, so a bump
+// cannot leave this sentence talking about an older release (a literal list here went stale at
+// every one of 0.2.10 → 0.2.11 → 0.2.12 before this was made derived).
+const SHIPPED_HISTORY = [...BASELINE_HISTORY]
+const NEVER_ENABLE = [...SHIPPED_HISTORY.filter(v => v !== EXPECTED_VERSION), EXPECTED_VERSION]
+  .sort(compareSemver)
+const neverPhrase = 'never enable '
+  .concat(NEVER_ENABLE.join(', '))
+  .replace(/, ([^,]+)$/, ' and $1')
+need(patchProse.toLowerCase().includes(neverPhrase.toLowerCase()),
+  `cordis.patch.yml: comment must warn that ${NEVER_ENABLE.join(', ')} are never enabled together (expected the sentence to end "… ${NEVER_ENABLE.slice(-2).join(' and ')}")`)
 need(/0\.2\.11 is an in-place upgrade of the SAME package/i.test(patchProse),
   'cordis.patch.yml: comment must state that 0.2.11 is an in-place upgrade of the same package/row')
 // Retained 0.2.8 contract: the patch comment must still name the one
@@ -470,8 +549,13 @@ need(/Check walks ONLY the rows the user added|只走用户已保存的来源|ON
   'cordis.patch.yml: comment must state Check walks only the explicitly saved rows')
 need(/even an existing local archive directory must be added|including an existing local archive directory|包括本已存在的本机归档目录|EVERY source must be added by hand/i.test(patchProse),
   'cordis.patch.yml: comment must state that even an existing local archive directory must be added manually')
-need(/allowedRoots are rendered ONLY as an explicit|only as an explicit "add this directory" suggestion|只作为.{0,12}显式建议/i.test(patchProse) && /suggest-add/.test(patchProse),
-  'cordis.patch.yml: comment must state allowedRoots appear only as an explicit suggest-add button, never auto-added')
+// 0.2.11 proved this with an inline suggest-add button; 0.2.13 removed that button, so the SAME
+// invariant (roots are offered, never written) is now pinned on the local-browse layer instead. The
+// assertion moved with the mechanism — deleting it would have retired the guarantee silently.
+need(/never auto-added|不会被自动写入|不会被自动加入|都不会被自动/i.test(patchProse)
+  && /data-dshmu-browse-action/.test(patchProse)
+  && /(Add (is|remains|stays) the only writer|only (the )?writer of a saved row|唯一的写入入口)/i.test(patchProse),
+  'cordis.patch.yml: comment must state allowedRoots are never auto-added, are reachable only through the 0.2.13 local-browse layer (data-dshmu-browse-action), and that Add stays the only writer of a row')
 need(/dir` is now a REQUIRED query parameter|dir 成为 versions 的必填/i.test(patchProse),
   'cordis.patch.yml: comment must state that `dir` is now required on the versions route')
 need(/400 `dir-required` BEFORE any filesystem access|不带参数的请求在读文件系统之前/i.test(patchProse),
@@ -588,9 +672,10 @@ for (const locale of ['en', 'zh']) {
     need(/(EVERY source must be added by hand|每一条来源都必须由用户手动添加)/i.test(data.meta.description)
       && /(existing local archive directory|本已存在的本机归档目录)/i.test(data.meta.description),
       `locale/${locale}.json: description must state that even an existing local archive directory must be added manually`)
-    need(/(allowedRoots is ever auto-added|is never auto-added|都不会被自动写入|never auto-added)/i.test(data.meta.description)
-      && /suggest-add/.test(data.meta.description),
-      `locale/${locale}.json: description must state allowedRoots are only an explicit suggest-add, never auto-added`)
+    need(/(allowedRoots is ever auto-added|is never auto-added|都不会被自动写入|都不会被自动加入|never auto-added)/i.test(data.meta.description)
+      && /(data-dshmu-browse-action|local-browse|本地浏览)/.test(data.meta.description)
+      && /(Add (is|stays|remains) the only writer|Add stays the only writer|唯一的写入入口|only writer)/i.test(data.meta.description),
+      `locale/${locale}.json: description must state allowedRoots are never auto-added, reach the list only through the 0.2.13 local-browse layer, and that Add stays the only writer`)
     need(/local-update\/versions\?dir=/i.test(data.meta.description) && /dir-required/i.test(data.meta.description),
       `locale/${locale}.json: description must name versions?dir= and the dir-required refusal`)
     need(/dir-not-allowed/i.test(data.meta.description) && /(before any stat|再 stat|allow-list|允许列表)/i.test(data.meta.description),
@@ -884,8 +969,8 @@ need(/(host|Host)[\s\S]{0,120}(unchanged|不变)/i.test(localUpdateText),
   'docs/LOCAL-UPDATE.md must state the 0.2.11 Host change is limited to the explicit discovery routes and keeps the trust gates')
 need(/dir-required/.test(localUpdateText) && /dir-not-allowed/.test(localUpdateText) && /local-update\/metadata/.test(localUpdateText),
   'docs/LOCAL-UPDATE.md must document dir-required, dir-not-allowed and the metadata route')
-need(/(suggest-add)[\s\S]{0,120}(only|never)|only.*suggest-add|建议按钮/i.test(localUpdateText),
-  'docs/LOCAL-UPDATE.md must state allowedRoots are only an explicit suggest-add, never auto-added')
+need(/data-dshmu-browse-action[\s\S]{0,400}(never auto-added|not auto|only fills|Add remains the only writer)|never auto-added[\s\S]{0,400}data-dshmu-browse-action|本地浏览[\s\S]{0,200}不会被自动加入|allowedRoots[\s\S]{0,300}never auto-added/i.test(localUpdateText),
+  'docs/LOCAL-UPDATE.md must state that since 0.2.13 allowedRoots are reachable only through the local-browse layer, are never auto-added, and that Add stays the only writer')
 need(/GET \/api\/dsh-model-usage\/local-update\/latest/.test(localUpdateText),
   'docs/LOCAL-UPDATE.md must document the preserved latest route')
 need(/GET \/api\/dsh-model-usage\/local-update\/versions/.test(localUpdateText),
@@ -1001,7 +1086,12 @@ if (BASE_ONLY) {
     console.log(`[base] contract TODO present (expected before the final contract review): ${todoDocs.join(', ')}`)
   }
 } else if (todoDocs.length > 0 && !ALLOW_CONTRACT_TODO) {
-  fail(`${EXPECTED_VERSION} update-contract TODO still present in: ${todoDocs.join(', ')} — resolve the contract in the shipped docs, or use --allow-contract-todo for an interim build (never a pack)`)
+  fail(`${EXPECTED_VERSION} update-contract TODO still present in: ${todoDocs.length ? todoDocs.join(', ') : ''} — resolve the contract in the shipped docs, or use --allow-contract-todo for an interim build (never a pack)`)
+} else if (PACK && ALLOW_CONTRACT_TODO && todoDocs.length > 0) {
+  // The comment above always said "never a pack"; it was only prose. An unresolved contract is an
+  // unresolved claim about what this release does, and a packed tarball is what gets installed and
+  // quoted in a Release — so the flag may relax the interim build, never the artifact.
+  fail(`--pack refuses while a TODO(<version>-contract) marker survives in: ${todoDocs.join(', ')} — --allow-contract-todo is for interim builds only; resolve the host/client contract, then pack`)
 }
 
 if (BASE_ONLY) {
@@ -1082,15 +1172,25 @@ if (HOST_ONLY) {
   const unknownRoutes = clientRoutes.filter(route => !hostRoutes.has(route))
   need(unknownRoutes.length === 0,
     `src/client/index.ts: references routes the host does not serve (new network surface): ${unknownRoutes.join(', ')}`)
+  // 0.2.11 froze FIVE client routes; 0.2.13 adds the two GitHub Releases ones and nothing else, so
+  // the client now speaks exactly seven of the host's nine. The two it must NEVER reference stay
+  // asserted by name: `local-update/latest` is retired (a client that still calls it would revive a
+  // dead scan) and `remote-update/status` must never be called or polled from the page.
   const EXPECTED_CLIENT_ROUTES = [
     '/api/dsh-model-usage/local-update/metadata',
     '/api/dsh-model-usage/local-update/preview',
     '/api/dsh-model-usage/local-update/versions',
     '/api/dsh-model-usage/remote-update/preview',
+    '/api/dsh-model-usage/remote-update/release-preview',
+    '/api/dsh-model-usage/remote-update/releases',
     '/api/dsh-model-usage/summary',
   ]
-  need(clientRoutes.join(',') === EXPECTED_CLIENT_ROUTES.join(','),
-    `src/client/index.ts: 0.2.11 must reference exactly the five client routes (metadata instead of the retired latest; remote-update/status is never called or polled); found: ${clientRoutes.join(', ')}`)
+  need([...clientRoutes].sort().join(',') === [...EXPECTED_CLIENT_ROUTES].sort().join(','),
+    `src/client/index.ts: 0.2.13 must reference exactly these seven client routes (metadata instead of the retired latest; remote-update/status is never called or polled); found: ${clientRoutes.join(', ')}`)
+  for (const forbiddenRoute of ['/api/dsh-model-usage/local-update/latest', '/api/dsh-model-usage/remote-update/status']) {
+    need(!clientRoutes.includes(forbiddenRoute),
+      `src/client/index.ts must not reference ${forbiddenRoute} (retired scan / status is host-only and never polled)`)
+  }
   const clientCode = codeLines.join('\n')
 
   // 0.2.11 network-vocabulary gate: the retired channel must be GONE from the client
@@ -1233,8 +1333,8 @@ if (!HOST_ONLY) writeFileSync(DIST_CLIENT, clientBundle)
 // Host contract check on the emitted file (name/inject/apply + declared services).
 const hostModule = await import(`${pathToFileURL(DIST_HOST).href}?instance=${Date.now()}`)
 need(typeof hostModule.name === 'string' && hostModule.name.length > 0, 'dist/index.js: `name` export must be a nonempty string')
-need(Array.isArray(hostModule.inject) && hostModule.inject.includes('webServer') && hostModule.inject.includes('connection'),
-  'dist/index.js: `inject` must include "webServer" and "connection"')
+need(Array.isArray(hostModule.inject) && hostModule.inject.join(',') === HOST_FENCE.hostInject.join(','),
+  `dist/index.js: \`inject\` must be exactly [${HOST_FENCE.hostInject.map(s => `"${s}"`).join(', ')}] — ${EXPECTED_VERSION} touches no auth surface, so it must not request the \`connection\` service (got ${JSON.stringify(hostModule.inject)})`)
 need(typeof hostModule.apply === 'function', 'dist/index.js: `apply` must be a function')
 
 console.log(`[build] OK — dist/: ${readdirSync(DIST).sort().join(', ')}`)

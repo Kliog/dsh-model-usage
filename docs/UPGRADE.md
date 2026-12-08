@@ -1,6 +1,71 @@
-# Upgrading to 0.2.12 (same package)
+# Upgrading to 0.2.16 (same package)
 
-**0.2.12 first, because it changes what "upgrading" means here:** the host and the client of
+**0.2.16 is an in-place upgrade of the same package and the same row, and it is a Client-only patch: the
+totals line stops being styled as a special case. The Host source is byte-for-byte the verified 0.2.14 host
+— the same file 0.2.15 shipped — so the
+remove-then-install order, the data rules and the restart rules below are exactly the ones 0.2.13 and
+0.2.14 already followed.** The surface it carries was set by 0.2.13, the first release since 0.2.11 that
+changed both halves again.
+It is still an in-place upgrade of the same package `@local/dsh-model-usage` and the same row id
+`dsh-model-usage`: install it by removing the older row and adding this one, never beside it. It
+adds an optional **totals series** to the trend chart, a **`repo` (GitHub Releases) source kind**
+backed by two new POST-only host routes, and one **security fix** — the asset redirect host
+`release-assets.githubusercontent.com` joins `remoteUpdateAllowedHosts` defaults, and a
+`github.com` release-asset URL on the existing `remote-update/preview` route is now also gated by
+`remoteUpdateAllowedRepos`. `remoteUpdateEnabled` stays the only switch and stays **off by
+default**, so a plain upgrade changes no outbound behaviour at all: after removing 0.2.12 and
+installing 0.2.13, restart requires your consent, the ledger path is unchanged
+(`usage.jsonl` + `state.json` under the plugin data directory), `enabledAt` is not re-pinned, and
+saved source rows in the browser key `dshmu.update.sources.v1` keep their 20-row cap. A row saved
+as `dir` / `archive` / `remote` stays valid; a `repo` row can only appear after you add it by hand.
+**0.2.15 and 0.2.16 are the smallest kind of release this package makes: only the Client half moves.**
+They are the same in-place upgrade of `@local/dsh-model-usage` on the same row `dsh-model-usage`.
+0.2.15 changed exactly one behaviour — the chart's **total line became operable** the way a model line
+already is (hover shows the grouped exact value, click pins it, keyboard focus plus Enter or Space pins
+it, Escape releases it), a bucket that carries one numeric value still renders a visible point, and an
+unknown bucket stays unknown instead of being drawn as a fabricated zero. 0.2.16 changes **no** behaviour
+at all on top of that: it keeps every affordance, every number and every hit-arbitration rule of 0.2.15
+and only removes the total line's special appearance — its dedicated theme-neutral colour
+(`TOTAL_COLOR`), its heavier width, its bold legend label and its oversized hollow ring marker
+(`total: 4.5`, `fill: none`) — in favour of the ordinary series palette, the normal line width and a
+filled marker at the shared visible radius. `src/host/index.js` is
+byte-for-byte the verified 0.2.14 host (`sha256 e255666d…f638`, 253 797 B), which is also exactly what
+0.2.15 packed: the nine routes, their
+`auth: 'required'` fence, every refusal code, every row-config key, the `dshmu.update.sources.v1`
+browser key, the ledger path and `enabledAt` are untouched — so nothing an operator can notice during
+an upgrade changes except how the total line and its points are painted.
+
+**This document describes the release as designed; 0.2.16 is PREPARED in its own tree — `npm run
+check:base` exits 0, and the styling lane reports its own client suite green on the frozen
+`src/client/index.ts` (`312834e8…`, 514 087 B; 160 pass / 0 fail) — but this tree is not built, not
+packed and not installed,
+and its `engines.dsh` is the exact pin `0.2.3-alpha.3` — nothing outside that runtime is claimed,
+and no DSH at all has been given this version to install.**
+Everything below is the 0.2.11 contract that 0.2.12 carried and 0.2.13 keeps. **0.2.11 itself was
+never published as a release and is never rebuilt or replaced** — see [HISTORY.md](HISTORY.md).
+
+### Operator-visible narrowing in 0.2.13 (read this before you upgrade a row you did not write)
+
+A `github.com` release-asset URL that 0.2.12 accepted **for any repository** — host plus the
+`releases/download/<tag>/<asset>.tgz` shape was the whole gate — is now refused with
+`repo-not-allowed` unless that exact `owner/repo` is on `remoteUpdateAllowedRepos`. The default is
+this project's own repository (`kliog/dsh-model-usage`), so **an operator who pointed a remote row at a
+third-party repository must name that repository in the config** after upgrading, or the row stops
+working. That is a deliberate narrowing, not a regression: a matching file name under somebody else's
+repository used to be enough to reach the download path. Shape refusals still come first
+(`unsupported-form` / `invalid-url`), so the new gate reveals only which repositories this operator
+allow-lists — never whether some repository exists upstream.
+
+Two bounds worth knowing when you read a listing: a Check fetches **one page** of at most 100 rows,
+`page` is capped at the documented safety limit of 20 (`limits: { maxPages: 20, perPage: 100 }`), and
+hitting the cap reports `truncated: true` — the cap is a stop-loss, never a claim that the list is
+complete. And installability now requires **both** the `.tgz` and its `SHA256SUMS.txt` sidecar:
+`sums-missing` is a **hard** blocker, while `digest-missing` (sidecar present, GitHub's own digest
+absent) stays a soft label. `GET /remote-update/status` distinguishes `no-hosts` from the new
+`no-repos` reason, so an operator who configured an empty or all-invalid repository list can see that
+it was the repo list, not the host list, that disabled the source.
+
+**Next, 0.2.12, because it changed what "upgrading" meant at the time:** the host and the client of
 0.2.12 are the 0.2.11 sources unchanged — 0.2.12 exists so the public source tree has an
 installable artifact, a bilingual download page and CI. Upgrading from 0.2.11 (or from any
 0.2.x) is therefore a same-package replace with no behavioural migration at all; everything
@@ -40,7 +105,9 @@ version at a time: never enable 0.1.0 and 0.2.x together, never keep 0.2.0 and
 0.2.5 together, never keep 0.2.5 and 0.2.6 together, never keep 0.2.6 and
 0.2.7 together, never keep 0.2.7 and 0.2.8 together, never keep 0.2.8 and
 0.2.9 together, never keep 0.2.9 and 0.2.10 together, and never keep 0.2.10 and
-0.2.11 together — never enable both halves of any consecutive pair.
+0.2.11 together — and the same rule carries through 0.2.12, 0.2.13, 0.2.14, 0.2.15 and this 0.2.16, because
+none of them changed the row id, the summary route or the stream observer. Never enable both halves of
+any consecutive pair.
 
 ## Data compatibility
 
@@ -66,11 +133,18 @@ version at a time: never enable 0.1.0 and 0.2.x together, never keep 0.2.0 and
   bundle leaves that browser key alone; it is not install-time state and no
   install, rollback or backup step touches it. Deleting a row deletes only the
   entry from this local list — no file and no installed package is removed.
-- 0.2.11 declares the same `engines.dsh` range as 0.2.10, 0.2.9 and 0.2.8: `">=0.2.2-0 <0.3.0"`.
-  DSH validates that range at install and startup; the `-0` suffix is deliberate
-  so the installed `0.2.2-rc.x` prereleases are covered (a plain `>=0.2.2` would
-  reject them). Older runtimes (0.1.x/0.2.0/0.2.1) are refused by design —
-  upgrade DSH first.
+- 0.2.14 replaces the historical range with an exact pin (0.2.15 keeps the pin and the fence exactly
+  as they are — it moves no Host surface at all — and so does 0.2.16, which moves no Host surface either):
+  `engines.dsh` is
+  `"0.2.3-alpha.3"`, and it is derived from `scripts/compat-baseline.mjs`, not restated.
+  The reason is mechanical: DSH evaluates `engines.dsh` with `includePrerelease` (installed
+  `dsh-app-boot/src/plugin-compatibility.ts:51-53`), so the old `">=0.2.2-0 <0.3.0"` admitted
+  `0.3.0-alpha.1` and every other untested prerelease of the next minor. Older runtimes
+  (0.1.x, 0.2.0, 0.2.1, 0.2.2-rc.x) are now refused by declaration, which is the honest state:
+  0.2.14's host fence needs the carrier admission that landed after 0.2.2-rc.2, and nothing in
+  this release has been measured on any other DSH. To widen the range, first install and run this
+  version on the runtime you want to name, then change the baseline in one place and let the
+  gates follow.
 - The statistics host/HTTP contract changes **additively on one axis only**:
   `summary` keeps `period`, `tz`, `at`, `chart`, `page` and the optional
   `date=YYYY-MM-DD` day/week windows exactly as before, and gains the optional
@@ -123,7 +197,10 @@ version at a time: never enable 0.1.0 and 0.2.x together, never keep 0.2.0 and
   plus an add-source prompt, and the single Check carries `data-dshmu-check-enabled="false"`
   and is disabled. Check walks **only** the saved rows — 0.2.10's "default path first"
   candidate is gone. `metadata.allowedRoots` is rendered **only** as an explicit
-  `添加此目录` suggestion (`data-dshmu-source-action="suggest-add"`); a row is written only
+  `添加此目录` suggestion (`data-dshmu-source-action="suggest-add"` — **removed in 0.2.13**, where the
+  equivalent surface is the `本地浏览` layer: `data-dshmu-browse-action="list"` lists one allow-listed
+  directory per explicit click and `"choose"` only fills the input, so **allowedRoots are never
+  auto-added** and Add remains the only writer); a row is written only
   when the user clicks it or types it. Nothing is seeded, nothing is migrated in, and no
   source is checked without the user having added it.
 - **Rows are unchanged in storage, wider in kind.** The same bounded plugin-scoped
@@ -496,7 +573,8 @@ versions; the steps are not version-hardcoded.
    `dsh plugin --profile <profile> add <absolute path to
    artifacts/v<to>/local-dsh-model-usage-<to>.tgz>`, or `plugin_manager install_bundle`.
    This tree's own `npm run pack:local` writes exactly that layout under
-   `artifacts/v0.2.12/`.
+   `artifacts/v<version>/` — the directory name is derived from `package.json`, so it is
+   `artifacts/v0.2.13/` for this release and it never writes into an older version's directory.
 5. Compose/verify before restarting: `dsh --profile <profile> --dump-config`
    must show exactly one `dsh-model-usage` row.
 6. Refresh the page. On 0.2.11 the update dialog opens **empty**: add the source rows by

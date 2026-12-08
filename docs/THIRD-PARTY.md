@@ -7,7 +7,7 @@ packager can check the obligations themselves.
 | Component | How this plugin uses it | Vendored here? | Licence | Status |
 |---|---|---|---|---|
 | Node.js built-ins (`node:fs`, `node:crypto`, `node:path`, `node:https`, `node:dns`, `node:net`, `node:os`, `node:util`, `node:vm`, `node:zlib`) | host implementation and the build/check scripts | no | Node.js (MIT) | fine |
-| DeepSeek Harness (`@deepseek-ai/dsh` and its `@deepseek-ai/dsh-*` / `@deepseek-ai/cordis*` packages) | the platform this bundle plugs into: `webServer`, `connection`, the plugin manager RPC, the ModuleLoader decoration and `readPluginMeta` | no — required at runtime, never shipped in the tarball | the installed packages declare **MIT** (verified against the local install `@deepseek-ai/dsh 0.2.2-rc.3`) | fine |
+| DeepSeek Harness (`@deepseek-ai/dsh` and its `@deepseek-ai/dsh-*` / `@deepseek-ai/cordis*` packages) | the platform this bundle plugs into: `webServer`, `connection`, the plugin manager RPC, the ModuleLoader decoration and `readPluginMeta` | no — required at runtime, never shipped in the tarball | the installed packages declare **MIT** (verified against the local install `@deepseek-ai/dsh 0.2.3-alpha.3`) | fine |
 | React | only `require('react')` inside the client factory; the module is provided by the DSH Web runtime's module table at load time | no | MIT (Meta) | **open item: confirm the React version your DSH build ships from its own metadata** |
 | `tar`, `gzip`, `npm`, `node --test` | invoked by the build/pack/check scripts on the local machine | no | their own | fine |
 | Fonts, icons, images | `icon.svg` is drawn for this plugin; no third-party icon set, no webfont, no bundled image | no | — | fine |

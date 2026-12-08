@@ -40,7 +40,9 @@ What is enforced instead, in both places, so a version number can never be reuse
 
 - `scripts/build.mjs` reads the version from `package.json` (one source, no duplicated literal)
   and refuses any build whose version is not a plain `X.Y.Z` **strictly above**
-  `RELEASED_FLOOR = 0.2.11`. 0.2.11 therefore stays skipped forever as a release number.
+  `RELEASED_FLOOR` — in this tree `0.2.15`, declared once in `scripts/compat-baseline.mjs` and
+  cross-checked by `b19`. 0.2.11 therefore stays skipped forever as a release number, and no
+  number that ever produced an artifact here is ever reused.
 - `scripts/history-check.mjs` fails if the version being checked is listed in its own
   predecessor chain, and never edits, moves or deletes an archived artifact — it only hashes
   and reads.
@@ -49,8 +51,46 @@ What is enforced instead, in both places, so a version number can never be reuse
   even to replace the *current* version's own prior artifact, which is the mode a tagged
   release build must run in.
 
+The next number, **0.2.13**, is a development lane in this workspace only: no tag, no Release,
+no package. It is the release that adds the chart totals series and the GitHub Releases source kind,
+so its artifact — when it exists — will be `local-dsh-model-usage-0.2.13.tgz` attached to the tag
+`v0.2.13`, with its own `SHA256SUMS.txt`. The published `v0.2.12` archive
+(`2fb55e0c45c58fddae9d32d89faa0fc7ac1e4a21569df766f66bf5a288cc429f`) stays immutable: 0.2.13 is a
+**new** version and never a replacement of that asset, and rebuilding `main` after the docs commits
+already produces different bytes than the published 0.2.12 archive — which is precisely why a content
+change must be a new number rather than a silent edit.
+
+**0.2.13 was then built and never published** (`local-dsh-model-usage-0.2.13.tgz`, sha256
+`15a106b1…0333`): its number is retired as a release number and the archive stays where it was built.
+**0.2.14** is that same feature surface re-based onto the runtime it was written for, DSH
+`0.2.3-alpha.3`; it was built and verified inside its own tree and its archive is **retained** there
+(`local-dsh-model-usage-0.2.14.tgz`, 331 265 B, sha256 `4085e8d3…0655c`, with that directory's own
+`SHA256SUMS.txt`) — also never published, and never rebuilt or replaced under that number. That is why
+`RELEASED_FLOOR` was `0.2.14` in the 0.2.15 tree.
+
+**0.2.15** is the totals-line interaction patch on top of that surface — only the chart's totals-line
+interaction moved, the Host source was byte-for-byte the verified 0.2.14 host — and it was built, verified
+and **packed** inside its own tree: `local-dsh-model-usage-0.2.15.tgz`, 347 071 B, sha256
+`a050f3ec…84d9e`, with that directory's own `SHA256SUMS.txt` (`../dsh-model-usage-v0215/artifacts/v0.2.15/`).
+It was never published either, and it is never rebuilt or replaced under that number. **That retained
+archive is why `RELEASED_FLOOR` is `0.2.15` here** — the floor always names the highest version that ever
+produced an artifact in this line, which is precisely the number no later release may take.
+
+**0.2.16 is this repository.** It is a styling patch on top of the 0.2.15 surface: the chart's totals line
+stops being drawn as a special case (ordinary palette colour, ordinary line width, a filled marker at the
+shared visible radius instead of an oversized hollow ring), the Host source is byte-for-byte the same
+verified 0.2.14 host 0.2.15 shipped, and no behaviour, route, attribute, stored key or setting moves. It
+obeys the same self-containment rule: it packs only into its own `./artifacts/v0.2.16/`, it writes nothing
+into the 0.2.13, 0.2.14 or 0.2.15 directories, and it takes no earlier archive as a build input. A pack of
+0.2.16 that found `./artifacts/v0.2.16/local-dsh-model-usage-0.2.16.tgz` already there would refuse to
+replace it under `--immutable`; the older numbers are not rewritten by construction, because their
+directories are not this repository's output paths at all. As of this writing 0.2.16 is **prepared, not
+built**: this tree has run `npm run check:base` only, so it has no `dist/`, no `artifacts/v0.2.16/` and no
+`SHA256SUMS.txt` of its own yet.
+
 So **0.2.12 is the first release this repository publishes**, built from a tagged commit, and
-`0.2.11` is neither a release nor a fixture.
+`0.2.11` is neither a release nor a fixture — and `0.2.13`, `0.2.14`, `0.2.15` and `0.2.16` are not
+published either until someone approves a tag and a Release for them.
 
 ## What the history check proves
 
@@ -63,8 +103,10 @@ So **0.2.12 is the first release this repository publishes**, built from a tagge
    `src/host/index.js`:
    - no `node:` builtin this host did not already import, and still only `node:` builtins;
    - no more outbound request call sites than 0.2.10 had — this release adds no network path;
-   - the route delta is exactly one addition, `GET /api/dsh-model-usage/local-update/metadata`;
-     `GET /api/dsh-model-usage/local-update/latest` stays registered and answers **410**;
+   - the route delta is exactly the reviewed set in `scripts/compat-baseline.mjs`
+     `HOST_ROUTE_ADDITIONS` — `GET local-update/metadata` (0.2.11) plus the two POST-only GitHub
+     Releases routes `remote-update/releases` and `remote-update/release-preview` (0.2.13); nothing
+     else may appear. `GET /api/dsh-model-usage/local-update/latest` stays registered and answers **410**;
    - the retired route still answers rather than disappearing.
 
 ## What it does not prove

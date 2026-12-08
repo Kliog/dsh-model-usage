@@ -11,7 +11,7 @@
  * (DSH_HOME and TMPDIR are redirected):
  *
  *  1. Bootstrap a throwaway profile through the REAL dsh CLI
- *     (`dsh plugin --profile dshmu-install-check version-exemptions` initializes a
+ *     (`dsh plugin --profile "$PROFILE" version-exemptions` initializes a
  *     profile without pnpm).
  *  2. `npm pack` the current tree (private npm cache under `.cache/assembly/`)
  *     and unpack it into `<profile>/node_modules/@local/dsh-model-usage`,
@@ -21,7 +21,7 @@
  *     (plus the dependency entry). The user patch layer stays untouched —
  *     the composition loads THIS package's own `cordis.patch.yml` as a
  *     bundle layer, which is what an install activates.
- *  4. Compose the profile through the real CLI (`dsh --profile dshmu-install-check
+ *  4. Compose the profile through the real CLI (`dsh --profile "$PROFILE"
  *     --dump-config`) and assert exactly one `dsh-model-usage` row (the
  *     package's own bundle patch) is present with a clean exit and empty
  *     stderr.
@@ -66,11 +66,12 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DSH_INSTALL_DEFAULT, DSH_TARGET_VERSION, INSTALL_CHECK_PROFILE_NAME } from './compat-baseline.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const KEEP = process.argv.includes('--keep')
-const DSH_INSTALL = process.env.DSH_INSTALL_DIR ?? '/usr/lib/node_modules/@deepseek-ai/dsh'
-const PROFILE = 'dshmu-install-check'
+const DSH_INSTALL = process.env.DSH_INSTALL_DIR ?? DSH_INSTALL_DEFAULT
+const PROFILE = INSTALL_CHECK_PROFILE_NAME
 const CHECK_ROOT = resolve(ROOT, '.cache', 'assembly', 'install-check')
 const HOME = join(CHECK_ROOT, 'home')
 const PROFILE_DIR = join(HOME, 'profiles', PROFILE)
@@ -115,13 +116,34 @@ if (DSH_SKIP_REASON !== null) {
  * version source; duplicating a version literal in every probe is how the 0.2.11 gate went
  * stale at the next bump.
  */
+// Isolation and target guards. The operator's shell exports DSH_HOME (and DSH_PROFILE=web); every
+// child here runs with a redirected DSH_HOME under .cache/assembly, and this refuses outright if
+// that redirect would collide with the real one. The runtime version must also equal the pinned
+// target — this check exists to prove the claim, not to report a pass from some other DSH.
+if (resolve(HOME) === resolve(process.env.DSH_HOME ?? '')) {
+  console.error('[install-check] refusing to run: the isolated DSH_HOME resolves to the operator\'s real DSH_HOME')
+  process.exit(1)
+}
+{
+  const runtimeManifest = join(DSH_INSTALL, 'package.json')
+  if (existsSync(runtimeManifest) && dshVersionProbe.status === 0) {
+    const installed = JSON.parse(readFileSync(runtimeManifest, 'utf8')).version
+    const reported = (dshVersionProbe.stdout ?? '').trim()
+    if (installed !== DSH_TARGET_VERSION || reported !== DSH_TARGET_VERSION) {
+      console.error(`[install-check] refusing to report: dsh CLI ${reported} / install ${installed}, this release pins ${DSH_TARGET_VERSION}`)
+      process.exit(1)
+    }
+  }
+}
 if (pkg.name !== '@local/dsh-model-usage' || !/^\d+\.\d+\.\d+$/.test(String(pkg.version))) {
   console.error(`[install-check] unexpected package identity ${pkg.name}@${pkg.version}`)
   process.exit(1)
 }
 // Prove the declared engines.dsh range covers the installed runtime before any
 // composition: DSH validates the same range at install and startup, and the
-// range must cover prereleases (the installed 0.2.2-rc.x would fail ">=0.2.2").
+// is an exact pin on the installed runtime, so the probe below compares it against
+// `dsh --version` rather than trusting a range: DSH evaluates engines.dsh with
+// includePrerelease, and a range such as ">=0.2.2-0 <0.3.0" would silently admit 0.3.0-alpha.1.
 {
   const runtimePkg = join(DSH_INSTALL, 'package.json')
   const runtimeVersion = existsSync(runtimePkg)

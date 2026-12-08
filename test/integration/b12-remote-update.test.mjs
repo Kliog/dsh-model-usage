@@ -22,7 +22,8 @@ import { fileURLToPath } from 'node:url'
 import https from 'node:https'
 import test from 'node:test'
 import {
-  DIST_HOST, loadHost, makeFakeCtx, mockReq, mockRes, parseJson, tempDshHome, TMP_ROOT,
+  DIST_HOST, expectOwnerRefusal, GUEST_PEER, loadHost, makeFakeCtx, mockReq, mockRes, parseJson,
+  tempDshHome, TMP_ROOT,
 } from './helpers.mjs'
 import { NEXT_VERSION } from './artifacts-paths.mjs'
 
@@ -113,7 +114,10 @@ test('remote status is read-only, default-off, and reports effective policy', { 
   if (offBody.enabled !== false || offBody.reason !== 'disabled') {
     throw new Error(`default status must be disabled, got ${JSON.stringify(offBody)}`)
   }
-  if (JSON.stringify(offBody.hosts) !== JSON.stringify(['github.com', 'objects.githubusercontent.com'])) {
+  // 0.2.13: GitHub answers releases/download with a 302 to release-assets.githubusercontent.com, so
+  // that host joins the defaults. An ADDITION to the exact-match gate, not a loosening — an unknown
+  // redirect host must still be refused, which is asserted further down in this file.
+  if (JSON.stringify(offBody.hosts) !== JSON.stringify(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'])) {
     throw new Error(`default hosts: ${JSON.stringify(offBody.hosts)}`)
   }
   if (offBody.maxBytes !== 16 * 1024 * 1024 || offBody.timeoutMs !== 15000) {
@@ -123,10 +127,23 @@ test('remote status is read-only, default-off, and reports effective policy', { 
   const method = await call(status.handler, mockReq('POST', STATUS_BODY))
   if (method.statusCode !== 405 || method.headers.allow !== 'GET') throw new Error('status must be GET-only')
 
-  const deniedCtx = makeFakeCtx({ connection: { requestRejection: () => 401 } })
-  await mod.apply(deniedCtx, {})
-  const denied = await call(routeFor(deniedCtx, STATUS).handler, mockReq('GET', STATUS_BODY))
-  if (denied.statusCode !== 401 || denied.body !== null) throw new Error('fence must answer bare 401')
+  // 0.2.14: an unauthenticated request is answered by the carrier (503/401/403) and never reaches
+  // this handler, so the plugin no longer fabricates a 401 here. Its own obligation is the
+  // fail-closed owner refusal for a missing peer or a non-owner principal.
+  const unadmitted = makeFakeCtx({ peer: 'none' })
+  await mod.apply(unadmitted, {})
+  const carrierDenied = await call(routeFor(unadmitted, STATUS).handler, mockReq('GET', STATUS_BODY))
+  if (carrierDenied.statusCode !== 503) {
+    throw new Error(`an unadmitted status request must be denied by the carrier, got ${carrierDenied.statusCode}`)
+  }
+  const fencedCtx = makeFakeCtx()
+  await mod.apply(fencedCtx, {})
+  const fencedRoute = routeFor(fencedCtx, STATUS)
+  for (const [label, peer] of [['missing peer', undefined], ['non-owner principal', GUEST_PEER]]) {
+    const res = mockRes()
+    await fencedRoute.rawHandler(mockReq('GET', STATUS_BODY), res, peer)
+    expectOwnerRefusal(res, `status ${label}`)
+  }
 
   const enabledCtx = makeFakeCtx()
   await mod.apply(enabledCtx, {
@@ -159,7 +176,7 @@ test('remote preview is disabled before any network or body read', { skip: hostR
   https.get = () => { outbound += 1; throw new Error('outbound request is forbidden while disabled') }
   t.after(() => { https.get = originalGet })
 
-  const disabled = await call(preview.handler, previewReq({ url: 'https://github.com/o/r/releases/download/v0.3.0/x.tgz' }))
+  const disabled = await call(preview.handler, previewReq({ url: 'https://github.com/kliog/dsh-model-usage/releases/download/v0.3.0/x.tgz' }))
   if (disabled.statusCode !== 503) throw new Error(`disabled preview: ${disabled.statusCode} ${String(disabled.body)}`)
   if (parseJson(disabled).error !== 'remote-disabled') throw new Error('disabled preview must answer remote-disabled')
   if (outbound !== 0) throw new Error(`disabled preview made ${outbound} outbound call(s)`)
@@ -173,10 +190,26 @@ test('remote preview is disabled before any network or body read', { skip: hostR
   const get = await call(preview.handler, previewReq(undefined, { method: 'GET' }))
   if (get.statusCode !== 405 || get.headers.allow !== 'POST') throw new Error('preview must be POST-only')
 
-  const deniedCtx = makeFakeCtx({ connection: { requestRejection: () => 403 } })
+  // The refusal ordering survives the fence move: the carrier denies before any body work, and
+  // the handler refuses a non-owner or a missing peer with 403 before it would fetch anything.
+  const unadmittedPreview = makeFakeCtx({ peer: 'none' })
+  await mod.apply(unadmittedPreview, {})
+  const carrierPreview = await call(routeFor(unadmittedPreview, PREVIEW).handler, previewReq({ url: 'https://example.com/x.tgz' }))
+  if (carrierPreview.statusCode !== 503) throw new Error(`unadmitted preview must be denied by the carrier, got ${carrierPreview.statusCode}`)
+
+  const deniedCtx = makeFakeCtx()
   await mod.apply(deniedCtx, {})
-  const denied = await call(routeFor(deniedCtx, PREVIEW).handler, previewReq({ url: 'https://example.com/x.tgz' }))
-  if (denied.statusCode !== 403 || denied.body !== null) throw new Error('fence must answer bare 403 before body work')
+  const deniedRoute = routeFor(deniedCtx, PREVIEW)
+  const outboundBefore = https.get
+  let deniedCalls = 0
+  https.get = () => { deniedCalls += 1; throw new Error('a refused preview must not fetch') }
+  t.after(() => { https.get = outboundBefore })
+  for (const [label, peer] of [['missing peer', undefined], ['non-owner principal', GUEST_PEER]]) {
+    const res = mockRes()
+    await deniedRoute.rawHandler(previewReq({ url: 'https://example.com/x.tgz' }), res, peer)
+    expectOwnerRefusal(res, `preview ${label}`)
+  }
+  if (deniedCalls !== 0) throw new Error(`a refused preview made ${deniedCalls} outbound call(s)`)
 })
 
 test('classifyRemoteUrl accepts archive links only and enforces the allow-list', { skip: hostReady ? false : 'dist/index.js not built yet' }, async t => {
@@ -184,7 +217,7 @@ test('classifyRemoteUrl accepts archive links only and enforces the allow-list',
   t.after(dispose)
   const mod = await loadHost(home)
   const policy = { hosts: ['github.com', 'objects.githubusercontent.com'] }
-  const ok = mod.classifyRemoteUrl('https://github.com/o/r/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', policy)
+  const ok = mod.classifyRemoteUrl('https://github.com/kliog/dsh-model-usage/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', policy)
   if (ok.host !== 'github.com' || !ok.path.endsWith('.tgz')) throw new Error('release asset link must classify')
   const redirect = mod.classifyRemoteUrl('https://objects.githubusercontent.com/x/y.tgz', { ...policy, isRedirect: true })
   if (redirect.host !== 'objects.githubusercontent.com') throw new Error('redirect hop must classify')
@@ -201,11 +234,38 @@ test('classifyRemoteUrl accepts archive links only and enforces the allow-list',
   expectRefusal('https://github.com/o/r', 'unsupported-form')
   expectRefusal('https://github.com/o/r/releases', 'unsupported-form')
   expectRefusal('https://github.com/o/r/archive/v0.3.0.tgz', 'unsupported-form')
-  expectRefusal('http://github.com/o/r/releases/download/v0.3.0/x.tgz', 'invalid-url')
+  expectRefusal('http://github.com/kliog/dsh-model-usage/releases/download/v0.3.0/x.tgz', 'invalid-url')
   expectRefusal('https://example.com/x.tgz', 'invalid-url', policy)
   expectRefusal('https://github.com:8443/o/r/releases/download/v0.3.0/x.tgz', 'invalid-url')
-  expectRefusal('https://user:pass@github.com/o/r/releases/download/v0.3.0/x.tgz', 'invalid-url')
+  expectRefusal('https://user:pass@github.com/kliog/dsh-model-usage/releases/download/v0.3.0/x.tgz', 'invalid-url')
   expectRefusal('https://127.0.0.1/x.tgz', 'invalid-url')
+
+  // --- 0.2.13: the release-asset shape is no longer enough; the repository itself is gated ---
+  // Host + shape used to be the whole test. Now a github.com release asset whose owner/repo is
+  // not in the effective allowlist is refused, so an archive hosted on someone else's repository
+  // under a matching file name cannot reach the preview path at all.
+  expectRefusal('https://github.com/someone/else/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', 'repo-not-allowed')
+  // The effective default is this project's repository only.
+  const defaultOk = mod.classifyRemoteUrl('https://github.com/kliog/dsh-model-usage/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', { hosts: ['github.com'] })
+  if (defaultOk.host !== 'github.com') throw new Error('the default repo allowlist must accept this project')
+  // A configured list SUBSTITUTES the default: it can add an exact entry and it must then drop
+  // the built-in one — narrowing, never widening by prefix or wildcard.
+  const substituted = { hosts: ['github.com'], repos: ['someone/else'] }
+  const otherOk = mod.classifyRemoteUrl('https://github.com/someone/else/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', substituted)
+  if (otherOk.host !== 'github.com') throw new Error('an exact configured repo must be accepted')
+  expectRefusal('https://github.com/kliog/dsh-model-usage/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', 'repo-not-allowed', substituted)
+  // A one-segment path is not a release-asset shape at all: the shape gate answers first, so the
+  // repo gate is never reached. Recorded deliberately — the ORDER of the two refusals is part of
+  // the contract, and an implementation that checked repos before shape would leak which
+  // repositories are allow-listed through a different status code.
+  expectRefusal('https://github.com/someone/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', 'unsupported-form', substituted)
+  // A redirect hop back into github.com is re-gated on the repo as well, not just on the host.
+  expectRefusal('https://github.com/someone/else/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz', 'repo-not-allowed', { ...policy, isRedirect: true })
+  // The asset redirect host GitHub actually answers with today joins the defaults.
+  const assetHop = mod.classifyRemoteUrl('https://release-assets.githubusercontent.com/x/y.tgz', {
+    hosts: ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'], isRedirect: true,
+  })
+  if (assetHop.host !== 'release-assets.githubusercontent.com') throw new Error('the release asset redirect host must classify')
 })
 
 test('previewRemoteUpdate stages one verified archive and honours a pin', { skip: hostReady ? false : 'dist/index.js not built yet' }, async t => {
@@ -228,7 +288,7 @@ test('previewRemoteUpdate stages one verified archive and honours a pin', { skip
   const transport = async () => { requests += 1; return { status: 200, headers: {}, body: bytes } }
 
   const result = await mod.previewRemoteUpdate(
-    'https://github.com/o/r/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz',
+    'https://github.com/kliog/dsh-model-usage/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz',
     '0.2.9',
     { policy, stagingDir, transport, resolveRecords: async () => [{ address: '140.82.112.3' }] },
   )
@@ -244,7 +304,7 @@ test('previewRemoteUpdate stages one verified archive and honours a pin', { skip
   let refused = null
   try {
     await mod.previewRemoteUpdate(
-      'https://github.com/o/r/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz',
+      'https://github.com/kliog/dsh-model-usage/releases/download/v0.3.0/local-dsh-model-usage-0.3.0.tgz',
       '0.2.9',
       { policy: pinned, stagingDir: join(home, 'model-usage', 'remote-pinned'), transport, resolveRecords: async () => [{ address: '140.82.112.3' }] },
     )

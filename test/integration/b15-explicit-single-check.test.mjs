@@ -99,7 +99,7 @@ test('b15: the shipped bundle contains no trace of the retired latest channel', 
   if (/['"]listing['"]/.test(CODE)) throw new Error("0.2.10's implicit 'listing' origin must be gone")
 })
 
-test('b15: the client route vocabulary is exactly the five 0.2.11 routes', { skip: clientReady ? false : skip }, async () => {
+test('b15: the client route vocabulary is exactly the seven 0.2.13 routes', { skip: clientReady ? false : skip }, async () => {
   const T = await shipped()
   if (T.METADATA_ENDPOINT !== METADATA_PATH) throw new Error(`METADATA_ENDPOINT: ${T.METADATA_ENDPOINT}`)
   if (T.VERSIONS_ENDPOINT !== VERSIONS_PATH) throw new Error(`VERSIONS_ENDPOINT: ${T.VERSIONS_ENDPOINT}`)
@@ -109,6 +109,9 @@ test('b15: the client route vocabulary is exactly the five 0.2.11 routes', { ski
     METADATA_PATH, VERSIONS_PATH,
     '/api/dsh-model-usage/local-update/preview',
     '/api/dsh-model-usage/remote-update/preview',
+    // 0.2.13: the two explicit GitHub Releases routes, both POST-only.
+    '/api/dsh-model-usage/remote-update/releases',
+    '/api/dsh-model-usage/remote-update/release-preview',
     '/api/dsh-model-usage/summary',
   ].sort()
   if (JSON.stringify(routes) !== JSON.stringify(expected)) {
@@ -256,7 +259,7 @@ test('b15: the source store keeps the single bounded key and the published limit
   }
 })
 
-test('b15: classification is dir | archive | remote only, and never a silent accept', { skip: clientReady ? false : skip }, async () => {
+test('b15: classification is dir | archive | remote | repo, and never a silent accept', { skip: clientReady ? false : skip }, async () => {
   const T = await shipped()
   const cases = [
     ['/home/u/Documents/deepseek-harness/default-workspace/artifacts', 'dir'],
@@ -266,7 +269,11 @@ test('b15: classification is dir | archive | remote only, and never a silent acc
     ['https://user:pw@host/a.tgz', 'invalid'],
     ['https://host/a.tgz?token=***', 'remote'],
     ['/home/u/Documents/deepseek-harness/default-workspace/artifacts ', 'dir'],
-    ['relative/dir', 'invalid'],
+    // 0.2.13 adds a fourth kind. A two-segment relative token is now a repository slug, not an
+    // invalid path — this is the one place where the new kind makes a previously-rejected input
+    // accepted, so the safety of that choice is asserted right below rather than left implicit:
+    // a repo classification can never carry a filesystem path, and never reaches a local route.
+    ['relative/dir', 'repo'],
     ['/home/u/dir#fragment', 'invalid'],
     ['', 'invalid'],
   ]
@@ -274,6 +281,14 @@ test('b15: classification is dir | archive | remote only, and never a silent acc
     const info = T.classifyUpdateSource(value)
     if (info?.kind !== want) throw new Error(`classify(${JSON.stringify(value)}) = ${JSON.stringify(info)}, want kind '${want}'`)
   }
+  // The ambiguity is contained: an owner/repo-shaped string is classified as a remote repository
+  // target and is NEVER handed to the directory/archive channel, so a mistyped relative path can
+  // only ever be refused by the host's repo allow-list — it cannot open, stat or list a path.
+  const repoShaped = T.classifyUpdateSource('someone/else')
+  if (repoShaped?.kind !== 'repo') throw new Error(`a bare owner/repo token must classify as repo, got ${JSON.stringify(repoShaped)}`)
+  if (repoShaped.url !== null) throw new Error('a repo classification must not carry a URL')
+  if (repoShaped.path !== undefined && repoShaped.path !== null) throw new Error('a repo classification must never carry a filesystem path')
+  if (repoShaped.repo !== 'someone/else') throw new Error(`the repo slug must be canonical, got ${JSON.stringify(repoShaped.repo)}`)
   if (T.UPDATE_SOURCE_KIND !== 'local') throw new Error("the Host's source kind stays 'local'")
   const rowKinds = Object.keys(T.ROW_ORIGIN_KEYS ?? {})
   if (rowKinds.some(k => k === 'listing' || k === 'local')) {

@@ -78,18 +78,27 @@ jobs:
       - name: Package identity gate (name, private, licence and engines must not drift)
         run: |
           set -euo pipefail
-          node -e '
-            const p = JSON.parse(require("fs").readFileSync("package.json", "utf8"));
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const base = await import("./scripts/compat-baseline.mjs");
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
             const fail = (m) => { console.error("identity FAIL: " + m); process.exit(1); };
             if (p.name !== "@local/dsh-model-usage") fail("package name changed: " + p.name);
             if (p.private !== true) fail("private must stay true: this package is not on any registry");
             if (p.license !== "MIT") fail("license must stay MIT, got " + p.license);
-            if (!p.engines || p.engines.dsh !== ">=0.2.2-0 <0.3.0") fail("engines.dsh changed: " + JSON.stringify(p.engines));
+            // One source of truth: the range is not restated here, so a baseline move cannot leave
+            // CI approving a package the build refuses. DSH evaluates engines.dsh with
+            // includePrerelease (installed dsh-app-boot/src/plugin-compatibility.ts:51-53), which is
+            // why "<0.3.0" is NOT a closed bound — it admits 0.3.0-alpha.1. Hence the exact pin.
+            if (!p.engines || p.engines.dsh !== base.ENGINES_DSH) fail("engines.dsh changed: " + JSON.stringify(p.engines) + " != baseline " + base.ENGINES_DSH);
+            if (!base.isPinnedOrClosed(p.engines?.dsh ?? "")) fail("engines.dsh must pin one version or close its upper bound against prereleases");
+            const rangeErrors = base.auditEnginesRange(p.engines?.dsh ?? "", base.DSH_TARGET_VERSION);
+            if (rangeErrors.length) fail(rangeErrors.join("; "));
             if (!/^\d+\.\d+\.\d+$/.test(p.version)) fail("version is not a plain X.Y.Z: " + p.version);
             const banned = ["src", "test", "scripts", "node_modules", "artifacts", ".cache"];
             const leaked = (p.files || []).filter(f => banned.some(b => f === b || f.startsWith(b + "/")));
             if (leaked.length) fail("files whitelist ships " + leaked.join(", "));
-            console.log("identity OK — " + p.name + "@" + p.version + ", private:true, MIT, engines " + p.engines.dsh);
+            console.log("identity OK — " + p.name + "@" + p.version + ", private:true, MIT, engines " + p.engines.dsh + ", target dsh " + base.DSH_TARGET_VERSION);
           '
 
       - name: Version / tag consistency gate
@@ -387,8 +396,9 @@ jobs:
           DIR="artifacts/v${VERSION}"
           NAME="local-dsh-model-usage-${VERSION}.tgz"
           DIGEST=$(awk '{print $1}' "$DIR/SHA256SUMS.txt")
-          node -e '
-            const fs = require("fs");
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const base = await import("./scripts/compat-baseline.mjs");
             const [version, name, digest, commit, ref, nodeV, npmV] = process.argv.slice(1);
             fs.writeFileSync(`artifacts/v${version}/release-manifest.json`, JSON.stringify({
               package: name, version, sha256: digest,
@@ -396,10 +406,14 @@ jobs:
               trigger: process.env.EVENT || "unknown",
               artifactUpload: process.env.UPLOAD_DECISION || "upload=skipped (no decision recorded)",
               tools: { node: nodeV, npm: npmV },
-              dshVerifiedAgainst: "0.2.2-rc.3",
-              enginesDsh: ">=0.2.2-0 <0.3.0",
-              verified: ["clean-checkout build", "host unit + client harness + integration tests", "post-pack files whitelist", "SHA256SUMS portability", "in-app locale surface (declared path shipped)"],
-              notVerified: ["install into a real DSH profile", "browser rendering", "DSH profile composition probe", "release history (private predecessor fixtures)", "GitHub Releases update integration (deferred to a later version, not a v0.2.12 gate)"],
+              // Every DSH claim comes from scripts/compat-baseline.mjs, so a release record cannot
+              // drift from the engines declaration it is supposed to describe.
+              dshTarget: base.DSH_TARGET_VERSION,
+              dshVerifiedAgainst: `${base.DSH_TARGET_VERSION} (static source comparison only)`,
+              enginesDsh: base.ENGINES_DSH,
+              evidenceTiers: base.EVIDENCE_TIERS,
+              verified: ["clean-checkout build", "host unit + client harness + integration tests", "post-pack files whitelist", "SHA256SUMS portability", "in-app locale surface (declared path shipped)", `static comparison against the installed @deepseek-ai/dsh ${base.DSH_TARGET_VERSION} sources and docs (host fence carrier, module loader registration shape, shared module table)`],
+              notVerified: ["a real profile deployment of this version", "browser rendering", "the isolated composition probes under scripts/ (they need a dsh CLI and a redirected DSH_HOME, so they are maintainer-side; this runner has neither and never runs either)", `any DSH other than ${base.DSH_TARGET_VERSION} — engines.dsh is an exact pin precisely so an untested runtime is refused rather than promised`, "GitHub Releases source end-to-end against a published Release (no Release exists at build time; the two new routes are covered offline by an injected transport only, with the real https path tripwired)"],
               note: "CI artifact. A GitHub Release asset must be built from an approved tag; the tag build here is that record. This workflow creates no Release and installs nothing."
             }, null, 2) + "\n", "utf8");
             console.log("wrote artifacts/v" + version + "/release-manifest.json");

@@ -4,6 +4,8 @@
  * (host-allowed root + version-directory layout + SHA256SUMS digest) and the
  * no-install/no-child-process guarantee. All archives are synthetic fixtures generated in
  * a temporary directory; no real package, profile, or service is touched.
+ * Trust is proven the 0.2.14 way: the route declares `auth: 'required'`, the carrier hands
+ * over the admitted owner Peer, and the fence refuses anyone else before the body is read.
  *
  * @module dsh-model-usage/test/host/preview
  */
@@ -25,6 +27,8 @@ import {
   apply,
   previewLocalUpdate,
 } from '../../src/host/index.js'
+
+import { OWNER_PEER, REFUSALS, RouteFakeCtx, assertFenceRefused, assertRouteDeclaredProtected } from './route-harness.js'
 
 // The running version comes from the assembled package. The preview contract
 // only requires a strictly newer target, so the fixtures derive the next patch
@@ -71,32 +75,12 @@ async function place(bytes, {
   return path
 }
 
-class FakeCtx {
-  constructor({ rejection = undefined } = {}) {
-    this.effects = []
-    this.routes = []
-    this.rejection = rejection
-    this.logger = { warn: () => {} }
-    this.connection = { requestRejection: () => this.rejection }
-    this.webServer = {
-      register: (route) => {
-        this.routes.push(route)
-        return () => {
-          const index = this.routes.indexOf(route)
-          if (index >= 0) this.routes.splice(index, 1)
-        }
-      },
-    }
-    this.pluginManager = new Proxy({}, {
-      get() { throw new Error('preview must never touch pluginManager') },
-    })
-  }
-
-  on() { return () => {} }
-
-  effect(factory, label) {
-    this.effects.push({ label, disposer: factory() })
-    return () => {}
+// The shared 0.2.14 carrier adapter: it hands the handler a Peer and supplies no
+// authentication service, so the preview route can only decide from the admitted identity.
+const PREVIEW_TRIPWIRES = { pluginManager: 'preview must never touch pluginManager' }
+const FakeCtx = class extends RouteFakeCtx {
+  constructor(options = {}) {
+    super({ tripwires: PREVIEW_TRIPWIRES, ...options })
   }
 }
 
@@ -140,9 +124,9 @@ function routeFor(ctx, path) {
   return route
 }
 
-async function activated(overrides = {}) {
+async function activated({ peer = OWNER_PEER, ...overrides } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-model-usage-preview-'))
-  const ctx = new FakeCtx(overrides)
+  const ctx = new FakeCtx({ ...overrides, peer })
   await apply(ctx, { dataDir })
   return { ctx, dataDir }
 }
@@ -199,7 +183,7 @@ async function preview(ctx, { body, method = 'POST', headers = {} } = {}) {
     headers: { 'content-type': 'application/json', ...headers },
   })
   const res = new FakeRes()
-  await routeFor(ctx, LOCAL_UPDATE_PREVIEW_PATH).handler(req, res)
+  await ctx.dispatch(LOCAL_UPDATE_PREVIEW_PATH, req, res)
   return { req, res }
 }
 
@@ -207,13 +191,16 @@ function json(res) {
   return JSON.parse(res.body)
 }
 
-test('apply registers the seven exact routes; preview is POST-only', async () => {
+test('apply registers the nine exact routes; preview is POST-only', async () => {
   const { ctx, dataDir } = await activated()
   try {
-    assert.equal(ctx.routes.length, 7)
+    assert.equal(ctx.routes.length, 9)
     assert.equal(routeFor(ctx, SUMMARY_PATH).kind, 'exact')
     const previewRoute = routeFor(ctx, LOCAL_UPDATE_PREVIEW_PATH)
     assert.equal(previewRoute.kind, 'exact')
+    // Every route of this plugin is carrier-admitted and Peer-aware, preview included:
+    // a POST that reads a body has no business being reachable unadmitted.
+    for (const route of ctx.routes) assertRouteDeclaredProtected(route)
     const { res } = await preview(ctx, { method: 'GET', body: { path: '/tmp/x.tgz' } })
     assert.equal(res.statusCode, 405)
     assert.equal(res.headers.get('Allow'), 'POST')
@@ -222,15 +209,20 @@ test('apply registers the seven exact routes; preview is POST-only', async () =>
   }
 })
 
-test('the trust fence runs before reading the body', async () => {
-  const { ctx, dataDir } = await activated({ rejection: 403 })
-  try {
-    const { req, res } = await preview(ctx, { body: { path: '/tmp/x.tgz' } })
-    assert.equal(res.statusCode, 403)
-    assert.equal(res.body, undefined)
-    assert.equal(req.reads, 0)
-  } finally {
-    await rm(dataDir, { recursive: true, force: true })
+test('the owner fence runs before reading the body', async () => {
+  // The archive path is a valid-looking body a stranger must never get to parse: `reads` is
+  // the proof. The refusal is this plugin's fixed 403 JSON — an empty body would mean the
+  // handler answered without deciding, and a 401/503 here would mean the plugin made a
+  // trust call the carrier owns.
+  for (const { label, peer } of REFUSALS) {
+    const { ctx, dataDir } = await activated({ peer })
+    try {
+      const { req, res } = await preview(ctx, { body: { path: '/tmp/x.tgz' } })
+      assertFenceRefused(res, `${label}: preview`)
+      assert.equal(req.reads, 0, `${label}: a refused POST must never read the body`)
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
   }
 })
 

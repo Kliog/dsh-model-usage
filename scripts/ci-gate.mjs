@@ -286,11 +286,11 @@ export const MATRIX = [
   { name: 'push on main (moving branch)', eventName: 'push', ref: 'refs/heads/main', releaseTag: true, upload: false },
   { name: 'push on a feature branch', eventName: 'push', ref: 'refs/heads/feature/x', releaseTag: true, upload: false },
   { name: 'workflow_dispatch from main', eventName: 'workflow_dispatch', ref: 'refs/heads/main', releaseTag: true, upload: false },
-  { name: 'workflow_dispatch pinned to the release tag', eventName: 'workflow_dispatch', ref: 'refs/tags/v0.2.12', releaseTag: true, upload: false },
+  { name: 'workflow_dispatch pinned to the release tag', eventName: 'workflow_dispatch', ref: 'refs/tags/v0.2.13', releaseTag: true, upload: false },
   { name: 'push of a non-version tag', eventName: 'push', ref: 'refs/tags/nightly', releaseTag: true, upload: false },
   { name: 'push of a v-prefixed but inconsistent tag', eventName: 'push', ref: 'refs/tags/v9.9.9', releaseTag: false, upload: false },
-  { name: 'push of v* with the version gate not reached', eventName: 'push', ref: 'refs/tags/v0.2.12', releaseTag: false, upload: false },
-  { name: 'push of the version tag, consistency gate passed', eventName: 'push', ref: 'refs/tags/v0.2.12', releaseTag: true, upload: true },
+  { name: 'push of v* with the version gate not reached', eventName: 'push', ref: 'refs/tags/v0.2.13', releaseTag: false, upload: false },
+  { name: 'push of the version tag, consistency gate passed', eventName: 'push', ref: 'refs/tags/v0.2.13', releaseTag: true, upload: true },
 ]
 
 // ---------------------------------------------------------------------------

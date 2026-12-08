@@ -39,6 +39,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { ROOT } from './helpers.mjs'
 import { PACKAGE_VERSION } from './artifacts-paths.mjs'
+import { ENGINES_DSH as BASELINE_ENGINES, SHIPPED_HISTORY } from '../../scripts/compat-baseline.mjs'
 
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const patchText = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
@@ -49,7 +50,9 @@ test('package identity and bundle declaration', () => {
   if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml') throw new Error('dsh.bundle.patch must be ./cordis.patch.yml')
   if (pkg.type !== 'module') throw new Error('package must be ESM ("type": "module")')
   if (pkg.private !== true) throw new Error('trial package must stay private')
-  if (pkg.engines?.dsh !== '>=0.2.2-0 <0.3.0') throw new Error(`engines.dsh must be ">=0.2.2-0 <0.3.0", got ${pkg.engines?.dsh}`)
+  // The range is not restated here: scripts/compat-baseline.mjs owns it, and this test is the
+  // third pair of eyes (build gate, CI identity gate, audit) on that single declaration.
+  if (pkg.engines?.dsh !== BASELINE_ENGINES) throw new Error(`engines.dsh must be the pinned baseline ${BASELINE_ENGINES}, got ${pkg.engines?.dsh}`)
 })
 
 test('dsh.client declaration matches the official panel-plugin shape', () => {
@@ -94,8 +97,18 @@ test('bundle patch inserts exactly the compatible row without config', () => {
   if (!patchText.includes("name: '@local/dsh-model-usage'")) throw new Error('row name missing')
   if (/config:/i.test(patchText)) throw new Error('this version declares no Config; row must not carry config')
   const prose = patchText.replace(/[#\s]+/g, ' ')
-  if (!/never enable 0\.1\.0, 0\.2\.0, 0\.2\.1, 0\.2\.2, 0\.2\.3, 0\.2\.4, 0\.2\.5, 0\.2\.6, 0\.2\.7, 0\.2\.8,\s*0\.2\.9, 0\.2\.10, 0\.2\.11 and 0\.2\.12/i.test(prose)) {
-    throw new Error('patch comment must warn that 0.1.0 … 0.2.10, 0.2.11 and 0.2.12 are never enabled together')
+  // DERIVED, not restated: the same scripts/compat-baseline.mjs list scripts/build.mjs gates on,
+  // plus the version package.json declares. A literal copy of it here is exactly what went stale at
+  // every one of 0.2.10 -> 0.2.11 -> 0.2.12 -> 0.2.15 -> 0.2.16, so it must not come back.
+  const NEVER_ENABLE = [...SHIPPED_HISTORY, PACKAGE_VERSION]
+    .filter((v, i, all) => all.indexOf(v) === i)
+    .sort((a, b) => {
+      const pa = a.split('.').map(Number), pb = b.split('.').map(Number)
+      return pa[0] - pb[0] || pa[1] - pb[1] || pa[2] - pb[2]
+    })
+  const neverPhrase = ('never enable ' + NEVER_ENABLE.join(', ')).replace(/, ([^,]+)$/, ' and $1')
+  if (!prose.toLowerCase().includes(neverPhrase.toLowerCase())) {
+    throw new Error('patch comment must warn that ' + NEVER_ENABLE.join(', ') + ' are never enabled together (expected the sentence to end "' + NEVER_ENABLE.slice(-2).join(' and ') + '")')
   }
   if (!prose.includes(PACKAGE_VERSION)) {
     throw new Error(`patch comment must name the version being released (${PACKAGE_VERSION}), not only the version the comment was first written for`)
@@ -162,8 +175,8 @@ test('bundle patch inserts exactly the compatible row without config', () => {
   if (!/reading no directory and listing nothing/i.test(prose)) {
     throw new Error('patch comment must state the metadata route reads no directory and lists nothing')
   }
-  if (!/rendered ONLY as an explicit "add this directory" suggestion/i.test(prose) || !/suggest-add/.test(prose)) {
-    throw new Error('patch comment must state allowedRoots are only an explicit suggest-add, never auto-added')
+  if (!/never auto-added|不会被自动写入|不会被自动加入/i.test(prose) || !/data-dshmu-browse-action/.test(prose)) {
+    throw new Error('patch comment must state allowedRoots are never auto-added and reach the list only through the 0.2.13 local-browse layer')
   }
   if (!/local-update\/latest is RETIRED — 410 for every method/.test(prose)) {
     throw new Error('patch comment must state GET local-update/latest is retired to a 410 for every method')
@@ -199,6 +212,21 @@ test('bundle patch inserts exactly the compatible row without config', () => {
   }
   if (!/remote-update\/preview/.test(prose) || !/remote-update\/status/.test(prose)) {
     throw new Error('patch comment must name the Host remote routes (POST …/remote-update/preview, GET …/remote-update/status)')
+  }
+  // 0.2.13: the two new POST-only GitHub Releases routes, the repo allow-list key, the fixed API
+  // host, the asset redirect host and its refusal code must each be named in the patch comment.
+  for (const [re, why] of [
+    [/remote-update\/releases/, 'the new listing route POST …/remote-update/releases'],
+    [/remote-update\/release-preview/, 'the new preview route POST …/remote-update/release-preview'],
+    [/remoteUpdateAllowedRepos/, 'the new row-config key remoteUpdateAllowedRepos'],
+    [/api\.github\.com/, 'the fixed API host api.github.com'],
+    [/release-assets\.githubusercontent\.com/, 'the release asset redirect host release-assets.githubusercontent.com'],
+    [/repo-not-allowed/, 'the repo-not-allowed refusal code'],
+  ]) {
+    if (!re.test(prose)) throw new Error('patch comment must name ' + why)
+  }
+  if (!/listing only|ZERO asset downloads|不下载任何资产/i.test(prose)) {
+    throw new Error('patch comment must state that the releases listing downloads no asset')
   }
   if (!/remoteUpdateEnabled/.test(prose) || !/(DISABLED BY DEFAULT|disabled by default|off by default)/.test(prose)) {
     throw new Error('patch comment must state remote update preview is still disabled by default')
@@ -415,7 +443,7 @@ test('display metadata: locale files, detail document, retained update docs, ico
   if (!/local-update\/metadata/.test(detailText) || !/NON-SCANNING|non-scanning|不扫描/i.test(detailText)) throw new Error('DETAIL.md must document the new NON-SCANNING metadata route')
   if (!/410/.test(detailText) || !/retired|RETIRED|退役/i.test(detailText)) throw new Error('DETAIL.md must document the 410 retirement of the latest route')
   if (!/403[^\n]{0,40}dir-not-allowed/i.test(detailText) || !/404[^\n]{0,40}dir-unavailable/i.test(detailText)) throw new Error('DETAIL.md must give the Host real statuses (403 dir-not-allowed, 404 dir-unavailable)')
-  if (!/allowedRoots/.test(detailText) || !/suggest-add/.test(detailText)) throw new Error('DETAIL.md must state allowedRoots are only an explicit suggest-add')
+  if (!/allowedRoots/.test(detailText) || !/data-dshmu-browse-action/.test(detailText)) throw new Error('DETAIL.md must document the 0.2.13 local-browse layer that allowedRoots flow through')
   for (const [re, why] of [
     [/dshmu\.update\.sources\.v1/, 'DETAIL.md must name the localStorage key'],
     [/(at most|最多)\s*20[\s\S]{0,30}(rows|条)/i, 'DETAIL.md must bound the stored rows at 20'],
@@ -570,7 +598,7 @@ test('READMEs and docs explain history, the same-package upgrade, and local upda
   if (!/restart/i.test(upgrade) || !/consent/i.test(upgrade)) throw new Error('UPGRADE.md must require consent for a restart')
   // Every release this one replaces, plus the release being made now (from package.json,
   // so UPGRADE.md is checked against the actual current version at every bump).
-  for (const version of ['0.1.0', '0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.2.10', '0.2.11', PACKAGE_VERSION]) {
+  for (const version of ['0.1.0', '0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.2.10', '0.2.11', '0.2.12', PACKAGE_VERSION]) {
     if (!upgrade.includes(version)) throw new Error(`UPGRADE.md must name ${version}`)
   }
   if (!/date|日期/i.test(upgrade)) throw new Error('UPGRADE.md must describe the retained 0.2.4 day/week history')

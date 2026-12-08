@@ -239,7 +239,7 @@ test('client factory: compact K/M/B/T + exact tooltip + real slots + chart rende
   for (const [name, expected] of [['POINT_RADIUS', 3], ['POINT_HALO_RADIUS', 7], ['POINT_HIT_RADIUS', 11]]) {
     if (helpers[name] !== expected) throw new Error(`${name} = ${helpers[name]}, expected ${expected}`)
   }
-  for (const name of ['collectPointHitTargets', 'nearestPointAt', 'pointRefKey']) {
+  for (const name of ['collectPointHitTargets', 'nearestPointAt', 'pointRefKey', 'buildChartModel', 'buildTotalSeries']) {
     if (typeof helpers[name] !== 'function') throw new Error(`client __test.${name} must be a function`)
   }
   if (helpers.UI_CONTRACT === null || typeof helpers.UI_CONTRACT !== 'object') throw new Error('client must expose __test.UI_CONTRACT')
@@ -290,7 +290,13 @@ test('client factory: compact K/M/B/T + exact tooltip + real slots + chart rende
   const visiblePoints = []
   const idleTooltips = []
   walk(chart, (element) => {
-    if (element.type === 'g' && element.props?.['data-dshmu-point'] === 'true') pointNodes.push(element)
+    // 0.2.15: the TOTAL line reuses the very same point node, so it also carries
+    // `data-dshmu-point="true"` plus `data-dshmu-total="true"`. This count is the MODEL-line contract,
+    // so the total series is excluded here and asserted on its own below (the shared-construction
+    // proofs also live in test/client/chart213.mjs, K section). Excluding it must never mean
+    // ignoring it: the total nodes are counted, inspected and asserted further down.
+    if (element.type === 'g' && element.props?.['data-dshmu-point'] === 'true'
+      && element.props?.['data-dshmu-total'] !== 'true') pointNodes.push(element)
     if (element.type === 'circle') {
       if (element.props?.className === 'dshmu-hit') hitTargets.push(element)
       if (element.props?.className === 'dshmu-point-halo') halos.push(element)
@@ -327,6 +333,326 @@ test('client factory: compact K/M/B/T + exact tooltip + real slots + chart rende
     if (circle.props?.['data-dshmu-point-index'] === undefined) throw new Error('hit target must identify its point')
   }
   if (idleTooltips.length !== 0) throw new Error('tooltip must only render for an active point')
+
+  // 0.2.15: the total line is no longer "a line without points". Every reported, known
+  // bucket gets a node built by the very same buildPointNode as a model point — three
+  // circles, role=button, tabIndex=0, the shared hit list. 0.2.16 removes the last deliberate
+  // difference: the oversized HOLLOW RING (radius 4.5, `fill:none`, a dedicated stroke) is gone,
+  // and the total's marker is an ordinary FILLED dot at the SHARED visible radius, painted with
+  // its own palette colour and carrying no stroke or width of its own. The only remaining
+  // difference is therefore the `data-dshmu-total="true"` identity itself. This
+  // fixture renders two buckets, so the total series must render two real nodes here; a
+  // missing or non-operable total point fails, exactly like a broken model point would.
+  // (Stateful hover/focus/pin arbitration is proven in test/client/chart213.mjs K3–K5.)
+  const allPointNodes = []
+  walk(chart, (element) => {
+    if (element.type === 'g' && element.props?.['data-dshmu-point'] === 'true') allPointNodes.push(element)
+  })
+  const totalPointNodes = allPointNodes.filter(node => node.props['data-dshmu-total'] === 'true')
+  for (const node of pointNodes) {
+    if (node.props['data-dshmu-total'] !== undefined) throw new Error('a model point must not carry the total marker')
+  }
+  if (allPointNodes.length !== pointNodes.length + totalPointNodes.length) {
+    throw new Error('the point-node split must be exhaustive: every point node is a model point or a total point')
+  }
+  // 单点: exactly one total node per bucket, and it is the last series in Tab order.
+  if (totalPointNodes.length !== timeline.points.length) {
+    throw new Error(`total line must render one node per bucket, got ${totalPointNodes.length} for ${timeline.points.length} buckets`)
+  }
+  if (JSON.stringify(totalPointNodes.map(node => node.props['data-dshmu-point-index'])) !== JSON.stringify([0, 1])) {
+    throw new Error(`total point indices: ${JSON.stringify(totalPointNodes.map(node => node.props['data-dshmu-point-index']))}`)
+  }
+  if (allPointNodes.slice(pointNodes.length).some(node => node.props['data-dshmu-total'] !== 'true')) {
+    throw new Error('Tab order must be model points first, total points appended last')
+  }
+  if (helpers.UI_CONTRACT.totalPoint !== '.dshmu-total-point') {
+    throw new Error('UI_CONTRACT must publish the total-point selector for the shared point contract')
+  }
+  if (typeof helpers.TOTAL_SERIES_KEY !== 'string' || typeof helpers.TOTAL_POINT_RADIUS !== 'number') {
+    throw new Error('client must expose __test.TOTAL_SERIES_KEY / TOTAL_POINT_RADIUS for the total-point contract')
+  }
+  // 0.2.16: TOTAL_POINT_RADIUS survives only as an ALIAS of the shared visible radius. A second,
+  // larger size for the total marker is exactly what this release removes, so the alias and the
+  // contract key must both read the model value — never 4.5 again.
+  if (helpers.TOTAL_POINT_RADIUS !== helpers.POINT_RADIUS
+    || helpers.UI_CONTRACT.radius.total !== helpers.UI_CONTRACT.radius.visible) {
+    throw new Error(`0.2.16: the total marker must share the visible radius (TOTAL_POINT_RADIUS ${helpers.TOTAL_POINT_RADIUS} vs POINT_RADIUS ${helpers.POINT_RADIUS}; UI_CONTRACT.radius.total ${helpers.UI_CONTRACT.radius.total} vs .visible ${helpers.UI_CONTRACT.radius.visible})`)
+  }
+  // 0.2.16: the total draws its colour from the ordinary series palette, so the dedicated
+  // theme-neutral TOTAL_COLOR is gone from the source and from the test surface entirely.
+  if (!Array.isArray(helpers.SERIES_COLORS) || helpers.SERIES_COLORS.length !== 12
+    || typeof helpers.totalSeriesColor !== 'function' || helpers.TOTAL_COLOR !== undefined) {
+    throw new Error(`0.2.16: client must expose SERIES_COLORS (12 entries) and totalSeriesColor, and must NOT expose a dedicated TOTAL_COLOR (got ${Array.isArray(helpers.SERIES_COLORS) ? helpers.SERIES_COLORS.length : typeof helpers.SERIES_COLORS} / ${typeof helpers.totalSeriesColor} / ${JSON.stringify(helpers.TOTAL_COLOR)})`)
+  }
+  const totalSeries = helpers.buildTotalSeries(timeline)
+  const chartModel = helpers.buildChartModel(timeline)
+  for (const [bucket, node] of totalPointNodes.entries()) {
+    const props = node.props
+    const value = totalSeries.values[bucket]
+    if (typeof value !== 'number') throw new Error(`fixture bucket ${bucket} must have a known total`)
+    const exact = helpers.formatExactGrouped(value)
+    // grouped exact value: display attribute grouped, raw attribute untouched.
+    if (props['data-dshmu-value'] !== String(value)) {
+      throw new Error(`total ${bucket}: raw data-dshmu-value ${props['data-dshmu-value']} must stay ungrouped ${value}`)
+    }
+    if (props['data-dshmu-value-exact'] !== exact) {
+      throw new Error(`total ${bucket}: data-dshmu-value-exact ${JSON.stringify(props['data-dshmu-value-exact'])} != grouped ${exact}`)
+    }
+    // identity: same node attributes as a model point, plus the one total marker.
+    if (props['data-dshmu-series'] !== helpers.TOTAL_SERIES_KEY || props['data-dshmu-key'] !== helpers.TOTAL_SERIES_KEY) {
+      throw new Error(`total ${bucket}: series identity ${JSON.stringify(props['data-dshmu-series'])}`)
+    }
+    if (String(props.className).split(/\s+/)[0] !== 'dshmu-point-node' || String(props.className).includes('dshmu-total-node') === false) {
+      throw new Error(`total ${bucket}: class chain must keep the shared point class first, got ${JSON.stringify(props.className)}`)
+    }
+    // tab: the total point is a keyboard-focusable button like any model point.
+    if (props.tabIndex !== 0 || props.role !== 'button') {
+      throw new Error(`total ${bucket}: must be a keyboard-focusable button (tabindex=${props.tabIndex}, role=${props.role})`)
+    }
+    if (props['data-state'] !== 'idle' || props['aria-pressed'] !== false || props['aria-describedby'] !== undefined) {
+      throw new Error(`total ${bucket}: initial state must be idle/unpressed/undescribed`)
+    }
+    if (String(props['aria-label'] ?? '').includes(`${exact} tokens`) === false) {
+      throw new Error(`total ${bucket}: aria-label lacks the grouped value ${exact}, got ${JSON.stringify(props['aria-label'])}`)
+    }
+    for (const name of ['onClick', 'onPointerEnter', 'onFocus', 'onBlur', 'onKeyDown']) {
+      if (typeof props[name] !== 'function') throw new Error(`total ${bucket}: ${name} missing — the total point must be operable like a model point`)
+    }
+    // same coordinate mapping as the model series and the total line itself.
+    if (Number(props['data-dshmu-x']) !== chartModel.x[bucket]) {
+      throw new Error(`total ${bucket}: x ${props['data-dshmu-x']} != model.x ${chartModel.x[bucket]}`)
+    }
+    // visible/hit DOM: three circles in the model order, shared class first, total identity appended.
+    const circles = (Array.isArray(node.children) ? node.children : []).filter(child => child && child.type === 'circle')
+    if (JSON.stringify(circles.map(circle => String(circle.props.className))) !== JSON.stringify([
+      'dshmu-point-halo dshmu-total-halo', 'dshmu-point dshmu-total-point', 'dshmu-hit dshmu-total-hit',
+    ])) {
+      throw new Error(`total ${bucket}: circle chain ${JSON.stringify(circles.map(circle => circle.props.className))}`)
+    }
+    const [halo, visible, hit] = circles
+    if (halo.props.r !== helpers.POINT_HALO_RADIUS || halo.props.opacity !== 0 || halo.props.fillOpacity !== 0) {
+      throw new Error(`total ${bucket}: idle halo must stay invisible at the model halo radius`)
+    }
+    if (visible.props.r !== helpers.TOTAL_POINT_RADIUS) {
+      throw new Error(`total ${bucket}: visible point r ${visible.props.r} != TOTAL_POINT_RADIUS ${helpers.TOTAL_POINT_RADIUS}`)
+    }
+    // 0.2.16: ordinary size — the marker sits ON the shared visible radius, not between the
+    // model dot and the halo. Covering a coincident model dot is the accepted geometric
+    // consequence of dropping the hollow ring; hit targets, Tab order and tooltips stay
+    // separate per series, which is what the arbitration below proves.
+    if (visible.props.r !== helpers.UI_CONTRACT.radius.visible) {
+      throw new Error(`total ${bucket}: 0.2.16 marker must use the shared visible radius ${helpers.UI_CONTRACT.radius.visible}, got ${visible.props.r}`)
+    }
+    // 0.2.16: ordinary paint — filled with the series' own palette colour, like a model dot.
+    if (visible.props.fill !== chartModel.total.color
+      || helpers.SERIES_COLORS.includes(chartModel.total.color) !== true) {
+      throw new Error(`total ${bucket}: the marker must be filled with an ordinary palette colour, got fill=${JSON.stringify(visible.props.fill)} / total colour ${JSON.stringify(chartModel.total.color)}`)
+    }
+    if (visible.props.stroke !== undefined || visible.props.strokeWidth !== undefined) {
+      throw new Error(`total ${bucket}: 0.2.16 leaves the outline to the shared .dshmu-point rule, so stroke/strokeWidth must stay unset (got ${JSON.stringify(visible.props.stroke)}/${JSON.stringify(visible.props.strokeWidth)})`)
+    }
+    if (visible.props['data-dshmu-visible'] !== 'true' || visible.props['data-dshmu-total'] !== 'true') {
+      throw new Error(`total ${bucket}: the visible circle must carry data-dshmu-visible + data-dshmu-total`)
+    }
+    if (textContent(visible).includes(`${exact} tokens`) === false) {
+      throw new Error(`total ${bucket}: svg <title> must carry the grouped value, got ${JSON.stringify(textContent(visible))}`)
+    }
+    if (hit.props.r !== helpers.POINT_HIT_RADIUS || hit.props.fill !== 'transparent' || hit.props.pointerEvents !== 'all') {
+      throw new Error(`total ${bucket}: hit circle ${hit.props.r}/${hit.props.fill}/${hit.props.pointerEvents} must match the model oversized transparent target`)
+    }
+    if (hit.props['data-dshmu-hit'] !== 'true' || hit.props['data-dshmu-total'] !== 'true') {
+      throw new Error(`total ${bucket}: the hit circle must carry data-dshmu-hit + data-dshmu-total`)
+    }
+    if (hit.props['data-dshmu-point-index'] !== bucket || hit.props['data-dshmu-series'] !== helpers.TOTAL_SERIES_KEY) {
+      throw new Error(`total ${bucket}: the hit circle must identify its own bucket and series`)
+    }
+    if (hit.props['data-dshmu-value'] !== String(value)) {
+      throw new Error(`total ${bucket}: hit raw value ${JSON.stringify(hit.props['data-dshmu-value'])} != ${value}`)
+    }
+  }
+  // 0.2.16: the total LINE is painted like any other series line. The colour travels in the
+  // `stroke` ATTRIBUTE (0.2.15 set it through an inline `style.stroke`), no own `strokeWidth`
+  // is set, and the width comes from the shared `.dshmu-series-line` rule — whose class the
+  // path must therefore still carry first. `dshmu-total-line` survives as identity only.
+  const totalLinePaths = []
+  const ordinaryLinePaths = []
+  walk(chart, (element) => {
+    if (element.type !== 'path') return
+    const first = String(element.props?.className ?? '').trim().split(/\s+/)[0]
+    if (first !== 'dshmu-series-line') return
+    if (element.props?.['data-dshmu-total'] === 'true') totalLinePaths.push(element)
+    else ordinaryLinePaths.push(element)
+  })
+  if (totalLinePaths.length === 0) throw new Error('the total line rendered no path of its own')
+  if (ordinaryLinePaths.length === 0) throw new Error('fixture guard: no model series line to compare the total line against')
+  if (JSON.stringify(chartModel.total.color) !== JSON.stringify(helpers.totalSeriesColor(chartModel.series.map(series => series.color)))) {
+    throw new Error(`the total colour must come from the ordinary palette rule over this page's model colours, got ${JSON.stringify(chartModel.total.color)} vs ${JSON.stringify(helpers.totalSeriesColor(chartModel.series.map(series => series.color)))}`)
+  }
+  for (const path of totalLinePaths) {
+    if (String(path.props.className) !== 'dshmu-series-line dshmu-total-line') {
+      throw new Error(`total line class chain ${JSON.stringify(path.props.className)} must be the shared series class first, then the total identity`)
+    }
+    if (path.props.stroke !== chartModel.total.color) {
+      throw new Error(`total line stroke ${JSON.stringify(path.props.stroke)} != its palette colour ${JSON.stringify(chartModel.total.color)}`)
+    }
+    if (path.props.style !== undefined) {
+      throw new Error(`0.2.16: the total line must not carry an inline style, got ${JSON.stringify(path.props.style)}`)
+    }
+    if (path.props.strokeWidth !== undefined) {
+      throw new Error(`0.2.16: the total line must not set its own width, got strokeWidth=${JSON.stringify(path.props.strokeWidth)}`)
+    }
+  }
+  for (const path of ordinaryLinePaths) {
+    if (path.props.style !== undefined || path.props.strokeWidth !== undefined) {
+      throw new Error('fixture guard: a model line must be painted the same way the total line now is (attribute colour, no inline style, no own width)')
+    }
+  }
+  // One shared interaction path, not a second one: the total nodes are appended to the
+  // same hit list a model point resolves through. Here the single series means the total
+  // vertex coincides with its model vertex exactly, and nearestPointAt breaks that tie
+  // TOWARD THE MODEL POINT on purpose — a normal point can never be swallowed by the total
+  // line. The total point is still selected on its own (Tab/Enter, and the strict-nearest
+  // case proven on the summed timeline below).
+  const pointTargets = helpers.collectPointHitTargets(chartModel, chartModel.series, totalSeries)
+  const modelTargets = pointTargets.filter(target => target.seriesKey !== helpers.TOTAL_SERIES_KEY)
+  const totalTargets = pointTargets.filter(target => target.seriesKey === helpers.TOTAL_SERIES_KEY)
+  if (pointTargets.length !== pointNodes.length + totalPointNodes.length) {
+    throw new Error(`hit targets ${pointTargets.length} != model ${pointNodes.length} + total ${totalPointNodes.length}`)
+  }
+  if (modelTargets.length !== pointNodes.length || totalTargets.length !== totalPointNodes.length) {
+    throw new Error('the shared hit list must hold every model point and every total point')
+  }
+  if (pointTargets.slice(modelTargets.length).some(target => target.seriesKey !== helpers.TOTAL_SERIES_KEY)) {
+    throw new Error('total targets must be appended after the model targets (model-first tie preference)')
+  }
+  const firstTotalTarget = totalTargets[0]
+  const firstModelTarget = modelTargets[0]
+  if (firstTotalTarget.x !== firstModelTarget.x || firstTotalTarget.y !== firstModelTarget.y) {
+    throw new Error('fixture guard: this bucket must be the exact-overlap case (single series)')
+  }
+  const landedOverlap = helpers.nearestPointAt(pointTargets, firstTotalTarget.x, firstTotalTarget.y)
+  if (landedOverlap?.seriesKey !== firstModelTarget.seriesKey || landedOverlap?.index !== firstModelTarget.index) {
+    throw new Error(`an equal-distance vertex must resolve to the model point, got ${JSON.stringify(landedOverlap)}`)
+  }
+  for (const target of modelTargets) {
+    const landed = helpers.nearestPointAt(pointTargets, target.x, target.y)
+    if (landed?.seriesKey === helpers.TOTAL_SERIES_KEY) {
+      throw new Error(`the total point swallowed model vertex ${target.index}: ${JSON.stringify(landed)}`)
+    }
+  }
+  // Every pointer position in this overlap case is equidistant from the model point and its
+  // total, so the resolver can never hand the pointer to the total here — the total point is
+  // reached by keyboard instead (tabIndex/role/handlers asserted above, pinning in
+  // test/client/chart213.mjs K3), and its pointer path is proven on the summed timeline below.
+
+  // A one-series bucket cannot tell "the total" from "that model's own value", so the
+  // summed value is proven on a second timeline: 1,000,000 + 234,567 lands on the total
+  // node as the grouped 1,234,567, matches no model node, and the all-unknown bucket
+  // gets a total LINE break instead of a fake 0-valued node.
+  const sumTimeline = {
+    unit: 'day',
+    page: 1,
+    pageCount: 1,
+    pageSize: 24,
+    points: [
+      {
+        start: '2026-11-10T00:00:00.000Z',
+        values: [
+          { provider: 'deepseek', model: 'deepseek-chat', totalTokens: 1_000_000, requests: 1, unknownRequests: 0 },
+          { provider: 'deepseek', model: 'deepseek-reasoner', totalTokens: 234_567, requests: 1, unknownRequests: 0 },
+        ],
+      },
+      {
+        start: '2026-11-11T00:00:00.000Z',
+        values: [{ provider: 'deepseek', model: 'deepseek-chat', totalTokens: 2_000, requests: 1, unknownRequests: 0 }],
+      },
+      {
+        start: '2026-11-12T00:00:00.000Z',
+        values: [{ provider: 'deepseek', model: 'deepseek-audit', totalTokens: null, requests: 1, unknownRequests: 1 }],
+      },
+    ],
+  }
+  const sumChart = helpers.UsageChart({ timeline: sumTimeline, tz: 'UTC', t: key => key })
+  const sumModelNodes = []
+  const sumTotalNodes = []
+  walk(sumChart, (element) => {
+    if (element.type === 'g' && element.props?.['data-dshmu-point'] === 'true') {
+      if (element.props['data-dshmu-total'] === 'true') sumTotalNodes.push(element)
+      else sumModelNodes.push(element)
+    }
+  })
+  if (sumModelNodes.length !== 3) throw new Error(`sum fixture must render 3 model points, got ${sumModelNodes.length}`)
+  if (sumTotalNodes.length !== 2) {
+    throw new Error(`an all-unknown bucket must not get a total node, got ${sumTotalNodes.length} total nodes for 3 buckets`)
+  }
+  if (JSON.stringify(sumTotalNodes.map(node => node.props['data-dshmu-point-index'])) !== JSON.stringify([0, 1])) {
+    throw new Error(`sum fixture total indices: ${JSON.stringify(sumTotalNodes.map(node => node.props['data-dshmu-point-index']))}`)
+  }
+  const sumExact = String(sumTotalNodes[0].props['data-dshmu-value-exact'] ?? '')
+  if (sumExact !== '1,234,567') {
+    throw new Error(`the total node must carry the summed grouped value, got ${JSON.stringify(sumTotalNodes[0].props['data-dshmu-value-exact'])}`)
+  }
+  if (sumTotalNodes[0].props['data-dshmu-value'] !== '1234567') {
+    throw new Error(`summed raw value must stay ungrouped, got ${JSON.stringify(sumTotalNodes[0].props['data-dshmu-value'])}`)
+  }
+  const bucketModelExact = sumModelNodes
+    .filter(node => node.props['data-dshmu-point-index'] === 0)
+    .map(node => String(node.props['data-dshmu-value-exact']))
+  if (JSON.stringify(bucketModelExact) !== JSON.stringify(['1,000,000', '234,567'])) {
+    throw new Error(`sum fixture model values changed: ${JSON.stringify(bucketModelExact)}`)
+  }
+  if (bucketModelExact.includes(sumExact) === true) {
+    throw new Error('the total value must be a sum, not a copy of one model value')
+  }
+  if (sumTotalNodes[0].props['data-dshmu-value'] === sumModelNodes[0].props['data-dshmu-value']) {
+    throw new Error('the total node must not echo a single model raw value')
+  }
+  // With a real sum the total vertex is its own coordinate, so the shared resolver must
+  // hand it to the pointer there — the total point is selectable on its own merit.
+  const sumModel = helpers.buildChartModel(sumTimeline)
+  const sumTargets = helpers.collectPointHitTargets(sumModel, sumModel.series, helpers.buildTotalSeries(sumTimeline))
+  if (sumTargets.length !== 5) throw new Error(`sum fixture hit targets ${sumTargets.length} != 3 model + 2 total`)
+  const sumTotalTarget = sumTargets.find(target => target.seriesKey === helpers.TOTAL_SERIES_KEY && target.index === 0)
+  if (sumTotalTarget === undefined) throw new Error('sum fixture total series produced no hit target')
+  if (sumTotalTarget.value !== 1_234_567) {
+    throw new Error(`sum fixture total target value ${sumTotalTarget.value} != 1234567`)
+  }
+  const landedSumTotal = helpers.nearestPointAt(sumTargets, sumTotalTarget.x, sumTotalTarget.y)
+  if (landedSumTotal?.seriesKey !== helpers.TOTAL_SERIES_KEY || landedSumTotal?.index !== 0) {
+    throw new Error(`a pointer on the summed total vertex must resolve to the total point, got ${JSON.stringify(landedSumTotal)}`)
+  }
+  for (const target of sumTargets.filter(item => item.seriesKey !== helpers.TOTAL_SERIES_KEY)) {
+    const landed = helpers.nearestPointAt(sumTargets, target.x, target.y)
+    if (landed?.seriesKey === helpers.TOTAL_SERIES_KEY) {
+      throw new Error(`the total point swallowed the model vertex ${target.index}: ${JSON.stringify(landed)}`)
+    }
+  }
+  for (const node of sumTotalNodes) {
+    const props = node.props
+    if (props.tabIndex !== 0 || props.role !== 'button' || props['data-state'] !== 'idle') {
+      throw new Error(`summed total point ${props['data-dshmu-point-index']} must stay a focusable idle button`)
+    }
+    if (String(props['aria-label'] ?? '').includes(`${props['data-dshmu-value-exact']} tokens`) === false) {
+      throw new Error(`summed total point ${props['data-dshmu-point-index']} aria-label must carry its grouped value`)
+    }
+    const hitCircles = (Array.isArray(node.children) ? node.children : [])
+      .filter(child => child && child.type === 'circle' && String(child.props.className).split(/\s+/).includes('dshmu-total-hit'))
+    if (hitCircles.length !== 1 || hitCircles[0].props.r !== helpers.POINT_HIT_RADIUS) {
+      throw new Error(`summed total point ${props['data-dshmu-point-index']} needs exactly one ${helpers.POINT_HIT_RADIUS}px hit circle, got ${hitCircles.length}`)
+    }
+    const dotCircles = (Array.isArray(node.children) ? node.children : [])
+      .filter(child => child && child.type === 'circle' && String(child.props.className).split(/\s+/).includes('dshmu-total-point'))
+    if (dotCircles.length !== 1 || dotCircles[0].props.r !== helpers.TOTAL_POINT_RADIUS) {
+      throw new Error(`summed total point ${props['data-dshmu-point-index']} needs exactly one visible point, got ${dotCircles.length}`)
+    }
+    // 0.2.16 on the summed vertex too: shared radius, ordinary palette fill, no own stroke.
+    if (dotCircles[0].props.r !== helpers.UI_CONTRACT.radius.visible
+      || dotCircles[0].props.fill !== sumModel.total.color
+      || helpers.SERIES_COLORS.includes(sumModel.total.color) !== true
+      || dotCircles[0].props.stroke !== undefined || dotCircles[0].props.strokeWidth !== undefined) {
+      throw new Error(`summed total point ${props['data-dshmu-point-index']} must be an ordinary filled dot at the shared radius (r=${dotCircles[0].props.r}, fill=${JSON.stringify(dotCircles[0].props.fill)}, total colour ${JSON.stringify(sumModel.total.color)}, stroke ${JSON.stringify(dotCircles[0].props.stroke)}/${JSON.stringify(dotCircles[0].props.strokeWidth)})`)
+    }
+  }
 
   const ctx = makeFakeClientCtx()
   await exports.apply(ctx)

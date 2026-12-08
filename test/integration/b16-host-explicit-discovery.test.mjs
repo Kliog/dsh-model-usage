@@ -42,9 +42,12 @@ import {
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  DIST_HOST, TMP_ROOT, loadHost, makeFakeCtx, mockReq, mockRes, parseJson, tempDshHome,
+  DIST_HOST, expectOwnerRefusal, GUEST_PEER, loadHost, makeFakeCtx, mockReq, mockRes, parseJson,
+  tempDshHome, TMP_ROOT,
 } from './helpers.mjs'
 import { PACKAGE_VERSION } from './artifacts-paths.mjs'
+const RELEASES_PATH = '/api/dsh-model-usage/remote-update/releases'
+const RELEASE_PREVIEW_PATH = '/api/dsh-model-usage/remote-update/release-preview'
 
 const METADATA_PATH = '/api/dsh-model-usage/local-update/metadata'
 const VERSIONS_PATH = '/api/dsh-model-usage/local-update/versions'
@@ -345,16 +348,26 @@ test('both discovery routes are GET-only behind the fence, and the retired path 
   }
   const retired = await call(routeFor(ctx, LATEST_PATH).handler, 'POST', LATEST_PATH)
   if (retired.statusCode !== 410) throw new Error(`the retired path answers 410 for every method, got ${retired.statusCode}`)
-  for (const rejection of [401, 403]) {
+  // 0.2.14 fence: the carrier denies an unadmitted request before this plugin runs, and the
+  // handler fails closed with the owner refusal for a missing peer or a non-owner — on BOTH
+  // discovery routes, still with zero filesystem access (the `dir` route refuses before any stat).
+  {
     const [home, dispose] = tempDshHome(`b16-fence-${unique('home')}`)
     t.after(dispose)
     const mod = await loadHost(home)
-    const fenced = makeFakeCtx({ connection: { requestRejection: () => rejection } })
-    await mod.apply(fenced, { localUpdateArtifactRoot: root })
+    const unadmitted = makeFakeCtx({ peer: 'none' })
+    await mod.apply(unadmitted, { localUpdateArtifactRoot: root })
     for (const path of [VERSIONS_PATH, METADATA_PATH]) {
-      const res = await call(routeFor(fenced, path).handler, path === VERSIONS_PATH ? 'GET' : 'GET', path)
-      if (res.statusCode !== rejection || res.body !== null) {
-        throw new Error(`${path} fence: expected empty ${rejection}, got ${res.statusCode} ${JSON.stringify(res.body)}`)
+      const res = await call(routeFor(unadmitted, path).handler, 'GET', path)
+      if (res.statusCode !== 503) throw new Error(`${path}: an unadmitted request must be denied by the carrier, got ${res.statusCode}`)
+    }
+    const fenced = makeFakeCtx()
+    await mod.apply(fenced, { localUpdateArtifactRoot: root })
+    for (const [label, peer] of [['missing peer', undefined], ['non-owner principal', GUEST_PEER]]) {
+      for (const path of [VERSIONS_PATH, METADATA_PATH]) {
+        const res = mockRes()
+        await routeFor(fenced, path).rawHandler(mockReq('GET', path), res, peer)
+        expectOwnerRefusal(res, `${path} ${label}`)
       }
     }
   }
@@ -372,6 +385,7 @@ test('the packed host carries no new capability: no child process, dependency-fr
     LATEST_PATH, METADATA_PATH,
     '/api/dsh-model-usage/local-update/preview', VERSIONS_PATH,
     '/api/dsh-model-usage/remote-update/preview', '/api/dsh-model-usage/remote-update/status',
+    RELEASES_PATH, RELEASE_PREVIEW_PATH,
     '/api/dsh-model-usage/summary',
   ].sort()
   if (JSON.stringify(routes) !== JSON.stringify(expected)) {

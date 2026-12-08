@@ -1,14 +1,28 @@
-# 用量统计 0.2.12
+# 用量统计 0.2.16（开发中）
 
 [中文](README.zh.md) · [English](README.md)
 
-**MIT** · **[Release v0.2.12](https://github.com/Kliog/dsh-model-usage/releases/tag/v0.2.12)** · **DSH Web `>=0.2.2-0 <0.3.0`** · **账本只在本机，无任何遥测** · **远程更新默认关闭**
+**MIT** · **[Releases 发布页](https://github.com/Kliog/dsh-model-usage/releases)** · **当前已发布：[v0.2.12](https://github.com/Kliog/dsh-model-usage/releases/tag/v0.2.12)** · **DSH Web `0.2.3-alpha.3`（精确钉定）** · **账本只在本机，无任何遥测** · **远程更新默认关闭**
 
 DeepSeek Harness 自有实例的模型用量统计插件，跑在 DSH Web 图形界面里：四个日历窗口、一张多模型 Token
 趋势折线图、一张按模型汇总表，外加一个**唯一动作就是手动「检查」**、只走用户自己添加的来源的更新弹窗。
 插件只统计启用之后的调用。
 
-**下载 · 校验 · 安装：** [`local-dsh-model-usage-0.2.12.tgz`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/local-dsh-model-usage-0.2.12.tgz) + [`SHA256SUMS.txt`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/SHA256SUMS.txt) → `sha256sum -c SHA256SUMS.txt` → GUI 里 **Plugins → Add plugin**。完整步骤见 [快速开始](#快速开始--下载哪个文件怎么校验怎么装)。
+**v0.2.16 现在只是源码开发工作树，暂无预编译包。** 今天真正可安装的产物是上一个已发布版本
+`local-dsh-model-usage-0.2.12.tgz`。等到 `v0.2.16` 发布，它的包名会是挂在同一个 tag 上的
+`local-dsh-model-usage-0.2.16.tgz`——在那条 URL 真的返回 200 之前，本页不预告任何下载地址。
+`v0.2.13` 在本工作区构建过但从未发布，这个版本号就此作废（已构建的
+`local-dsh-model-usage-0.2.13.tgz`，sha256 `15a106b1…0333`，原位保留，不重建、不替换）。
+`v0.2.14` 是同一功能面按它所写的运行时 DSH `0.2.3-alpha.3` 重新落地，它已在自己的工作树里构建并通过
+验证（`local-dsh-model-usage-0.2.14.tgz`，331 265 B，sha256 `4085e8d3…0655c`，并带该目录自己的
+`SHA256SUMS.txt`），那份产物**永久保留**。`v0.2.15`——在那同一功能面上只改总量线交互的补丁，Host
+一字未动——随后也在它自己的树里构建、验证并**打包**（`local-dsh-model-usage-0.2.15.tgz`，347 071 B，
+sha256 `a050f3ec…84d9e`，带该目录自己的 `SHA256SUMS.txt`），同样从未发布、同样永久保留：正是这份已打包
+归档让 `RELEASED_FLOOR` 抬到 `0.2.15`。0.2.16 不会用新版本号重建、重打包或替代其中任何一份，本仓库也只写
+自己的 `./artifacts/v0.2.16/`。0.2.16 只是**图表画法补丁**——总量线不再被特殊对待——功能面沿用 0.2.15，
+Host 一行都不动，**行为零改动**。
+
+**下载 · 校验 · 安装（v0.2.12，当前已发布版本）：** [`local-dsh-model-usage-0.2.12.tgz`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/local-dsh-model-usage-0.2.12.tgz) + [`SHA256SUMS.txt`](https://github.com/Kliog/dsh-model-usage/releases/download/v0.2.12/SHA256SUMS.txt) → `sha256sum -c SHA256SUMS.txt` → GUI 里 **Plugins → Add plugin**。完整步骤见 [快速开始](#快速开始--下载哪个文件怎么校验怎么装)。
 
 ![由 v0.2.12 已发布客户端包在离线夹具下渲染的「用量统计」页，数据全部为示例：页面最上方的琥珀色「示例数据」标注条、居中的内容列、总/月/周/日窗口标签（当前选中「总」）、24 个时间桶的多模型 Token 趋势折线（其中一个点被点击固定，并显示千分位精确值的悬浮框）、图表底部的按月/按周/按天粒度开关与「第 1 / 5 页」分页器，以及下方的按模型用量表。](assets/usage-demo.png)
 
@@ -19,7 +33,7 @@ fetch 提供 —— **非** DSH 运行实例实拍：没有装进任何 profile�
 语言下都严格是 总/月/周/日。*
 
 *采集 2026-11-30（Asia/Shanghai）· 1440×918 px（插件页面渲染在 1160 CSS px 宽的主面板内，DPR 1.25）· 亮色主题，
-配色 token 逐字取自 DSH `0.2.2-rc.3` 的客户端主题包 · 画面是**用量统计**页的「总」窗口、图表粒度「按天」、
+配色 token 逐字取自 DSH `0.2.3-alpha.3` 的客户端主题包 · 画面是**用量统计**页的「总」窗口、图表粒度「按天」、
 一个点被点击固定 · DSH 侧栏与顶栏刻意未绘制 · 夹具种子 `20261127` · 这张图只存在于仓库里：根目录 `assets/`
 不在包的 `files` 白名单内，所以它在本页能显示、在任何 tarball 里都不会出现——已发布的 `v0.2.12` 压缩包不含图片，
 证据是上面这些文字，不是这张图。*
@@ -33,12 +47,102 @@ fetch 提供 —— **非** DSH 运行实例实拍：没有装进任何 profile�
 | | |
 |---|---|
 | 📊 **四个窗口** | 总计 · 月 · 周 · 日（标签在两种界面语言下都固定是 总/月/周/日），按浏览器 IANA 时区的日历窗计算；周＝**周一**至周日的自然周 |
-| 📈 **一张图，一条模型线** | 任何粒度都是**每页 24 个时间桶**；悬浮显示千分位精确值，点击可**固定**某个点，按 **Esc** 取消固定 |
+| 📈 **一张图，一条模型线** | 任何粒度都是**每页 24 个时间桶**；悬浮显示千分位精确值，点击可**固定**某个点，按 **Esc** 取消固定——0.2.15 起可选的**总量线**也享有完全相同的操作（0.2.16 只拿走它那份特殊**外观**：普通配色、共享半径的实心点、正常线宽） |
 | 🔀 **图表粒度** | **总计**窗口可切 `月/周/日`；**月**窗口固定画四段 **1–7、8–14、15–21、22 至月末**（`timeline.unit: 'month-segment'`） |
 | 🧾 **按模型汇总表** | 永远是**完整周期**的合计，与图表翻到哪一页无关：`requests`、`unknownRequests`、`uncachedInputTokens`、`cacheReadTokens`、`cacheWriteTokens`、`outputTokens` |
 | 🕘 **历史翻阅** | 图表底部那一行里有「上一段 / 下一段」和一个 `date=YYYY-MM-DD` 日期字段（日、周两档） |
 | 🔌 **更新（本地）** | 显式来源行 + 唯一一个手动「检查」；打开弹窗、添加一行、读取列表这些动作**不安装**任何东西，也不碰网络 |
 | 🔒 **数字诚实** | 拿不到 usage 的调用照样计入 `requests` 与 `unknownRequests`，但**绝不补零**；页面只数 Token、不算钱，不能当账单用 |
+
+## 0.2.16 改什么（只动总量线的画法——行为不变，没有包，什么都没装）
+
+只有一块，而且是纯外观。到 0.2.15 为止，总量线是这张图上唯一一条有特殊长相的序列：一支专属的
+主题中性色（`TOTAL_COLOR`，即 `var(--dsw-alias-label-primary,#1f2329)`）、比常规更粗的线宽（2.5 对 2）、
+加粗的图例标签，还有一个**放大的空心环**节点（半径 4.5，盖在共享可见半径 3 之上，`fill:none` 自带
+1.5 描边）——它存在的唯一理由，是让压在下面的模型圆点能透出来。
+**0.2.16 把这个特例拿掉**：总量线改从普通 12 色板取色（和普通序列同一个哈希入口，并让位给本页已被占用的
+颜色，所以不会撞色）、用常规线宽、节点改成共享半径上的**实心**圆点——和图上任何一条序列一样画。
+除这之外，这个版本什么都不改。
+
+| 方面 | 改动 | 原样保留 |
+|---|---|---|
+| 🎨 **总量线读起来就是一条序列，而不是一处高亮** | 普通色板取色、由共享的 `.dshmu-series-line` 决定的常规线宽、半径 3 的实心点且自身不带任何 `stroke`/`strokeWidth` | 0.2.15 的每一次操作与每一个数字：悬停、单击固定、Enter/空格、Esc，按桶累加**所有模型**已上报的 Token 且与图例隐藏无关，上报的 0 仍是真实 0，未知绝不画成假的 0，只为有上报的桶建点，总量节点仍排在模型节点之后，等距命中仍**先给模型点** |
+| 🧷 **表层零新增** | 改动只落在「怎么画」：颜色从 inline `style` 换成与模型线相同的 `stroke` **属性**；原本三条特化总量线的图表样式规则里，两条整条删除（`.dshmu-total-point{fill:none;stroke:…;stroke-width:1.5;}` 与 `.dshmu-legend-total .dshmu-legend-label{font-weight:600;}`），第三条只留下 `.dshmu-total-line{pointer-events:none;}` | 类名链（`dshmu-total-node` / `-point` / `-halo` / `-hit` / `dshmu-legend-total` 仍挂在 DOM 上充当身份钩子——其中 `-node`/`-halo`/`-hit` 本来就没有自己的规则）、全部 `data-dshmu-*` 属性、`UI_CONTRACT` 选择器、Tab 顺序、共享命中表，以及 `TOTAL_POINT_RADIUS` / `UI_CONTRACT.radius.total` 这两个测试出口——不新增、不重命名、也不删除任何路由、存储键、行配置键、词条或 `package.json` 字段 |
+
+**唯一被接受的副作用是几何上的。** 节点从空心环变成实心点后，总量顶点若正好压在模型顶点上，会**盖住**
+那个模型点而不是框住它——但热区、悬浮框、Tab 位与「等距先给模型点」的裁决全都不动，所以总量永远
+不可能吞掉一个模型点。
+
+## 0.2.15 改了什么（图表交互——0.2.16 完整保留的功能面）
+
+只有一块：把 0.2.13 引入的总量线**补成可操作**——它此前只是画出来，节点没有和单模型线同等的交互。
+其余一切不动：账本不动、窗口不动、汇总表不动、分页不动、Host 不动、网络面不新增。
+
+| 方面 | 改动 | 原样保留 |
+|---|---|---|
+| 📈 **总量线可交互** | 总量线的每个时间桶节点取得与单模型序列**完全相同**的操作：悬停显示同样的分组精确值悬浮框，单击固定它，键盘聚焦后 Enter 或空格固定，**Esc** 释放；固定时只显示该桶的**一组**值——总量本身，配它自己的无障碍名称与图例项。**节点只为「至少有一条模型上报」的桶存在**：上报为 0 的桶是真实的 0，照样有节点；一条上报都没有的空桶仍是 0，折线照旧贴底走过，但**没有节点、没有热区、没有悬浮框、不占 Tab 位**。指针与两个点等距时，命中**刻意让给模型点**，所以重叠的桶用鼠标选中的是模型线，总量靠**键盘**到达（总量节点排在模型节点之后，DOM 顺序与 Tab 顺序都在最后）| 隐藏或显示某个模型永远不改变总量（它按桶累加**所有模型**已上报的 Token，与图例无关）；颜色、纵轴必含该序列、每页 24 桶都不变 |
+| ⚪ **只有一个点也要显示** | 某序列恰好只有一个**有上报**的桶时，那个桶仍然画出**可见圆点**，于是它可以被悬停、点击、聚焦，而不是一段看不见的零长度线（「有上报」= 至少一条模型为该桶回答过，值为 0 或未知都算） | 绝不凭空造点：首个数值点之前、最后一个之后、当前页之外、启用之前与未来的桶继续**缺席**，没有任何上报的桶也不给节点 |
+| 🚫 **未知绝不补 0** | 显式 `null`（没有可用 Token 上报的调用）对总量**不贡献任何 Token**、被标为**不完整**，永远不会被画成一个假的 0 | 0.2.13 的序列内规则不动：同一条 provider × model 序列里两个数值点**之间**缺席的桶仍按 0 走折线；确实没有请求的桶才是真实的 0；一个桶里既有上报又有未知时，悬浮框沿用既有的**下界**提示（`data-dshmu-total-partial`），不假装总量精确；整周期汇总表、24 桶分页与所有 Host 路由一行不动 |
+
+**表层没有任何新增。** 0.2.15 **没有新增任何** `data-dshmu-*` 属性名——总量点复用既有的
+`data-dshmu-point="true"` 与既有的 `data-dshmu-total="true"` 标记——也不新增路由、`localStorage`
+键或配置键。包内唯一的词表变化是**客户端内置词典 +1 键** `chart.totalPointPartial`（zh「该桶含未知
+上报，数值只是下界」/ en "this bucket carries unknown reports, so the value is a lower bound"），
+`locale/en.json` 与 `locale/zh.json` **0 变更**，`package.json` 也没有新增字段。新增的只是四个 CSS 类名
+（`dshmu-total-node` / `dshmu-total-point` / `dshmu-total-halo` / `dshmu-total-hit`），且共享的
+`dshmu-point-*` / `dshmu-hit` token 始终排在第一位，因此按 token 匹配的样式照旧生效，而
+`className === 'dshmu-hit'` 这类精确等值匹配不会被总量点混入。0.2.16 把上面每一条承诺都原样保留：它
+不删任何属性、类名或词条，也不新增，只是**不再给这些类名配色**。
+
+**Host 一行都不动。** 本树的 `src/host/index.js` 与已通过验证的 0.2.14 Host **逐字节相同**
+（`sha256 e255666d…f638`，253 797 B，也正是 0.2.15 打包时用的那一份）：同样九条精确路由、同样的 `auth: 'required'` + 载体放行围栏、
+`GET local-update/latest` 仍是 410 退役、同样的拒绝码、同样的行配置键、仍然只有那个有界的
+`localStorage` 私有键 `dshmu.update.sources.v1`、没有新增 `node:` 导入、没有新增出站调用点、不起子进程，
+`engines.dsh` 仍是精确钉定的 `0.2.3-alpha.3`。兼容层级因此与 0.2.14 留下时完全一致：**声明**（DSH
+在安装与启动时校验那串 pin）、**静态**（对照已装的 `0.2.3-alpha.3` 源码与文档逐条读过）、**隔离**
+（一次性丢弃 profile 用 `--dump-config` 合成过一次，且那份证据属于 0.2.14）——而 **实机（live）：0.2.14、
+0.2.15 与 0.2.16 都未验证**。0.2.15 在它自己的树里已构建且**已打包**；本 0.2.16 树**既未构建也未打包**：
+`dist/`、`./artifacts/v0.2.16/` 与它的 `SHA256SUMS.txt` 都不存在，也没有装到任何地方，本树只跑过
+`npm run check:base`。
+
+## 0.2.13 / 0.2.14 已经改了什么（0.2.15 与 0.2.16 继承的功能面）
+
+三块，按已交付的样子记录（0.2.14 没有新增任何功能面：它只是把同一份 Client 逐字节搬到那个已移除旧
+围栏原语的运行时上，并把 Host 的围栏换成 `auth: 'required'` + 载体放行）。这三块都不动用量账本、四个窗口、
+整周期汇总表和「每页 24 个时间桶」的规则，也不会让任何安装、重启或对外请求变成自动动作。
+
+| 方面 | 计划改动 | 原样保留 |
+|---|---|---|
+| 📈 **图表：总量线，以及诚实的空段** | 每个时间桶可选叠加一条**总量**线：把**所有模型**已上报的 Token 按桶相加，**不受图例隐藏影响**，用独立颜色、独立图例项和无障碍名称，纵轴一定包含它；某桶模型全部未知时标为**不完整**，某桶确实没有请求才是真实的 **0**；同一条 provider × model 序列里，两个数值点**之间**缺席的桶按 0 走折线，而不是断开 | 首末数值点之外从未发生的桶、当前页之外的桶、启用之前和未来的桶继续**缺席**——不凭空造可聚焦圆点；显式 `null` 仍然表示**未知**，不贡献任何 Token，也绝不污染悬浮框和小计；分页仍是 24 桶；汇总表仍是完整周期 |
+| 🧭 **精简来源界面** | 更新弹窗仍然是**底部两个按钮 + 唯一一个「检查」**，新增一种 **`repo`** 来源行，保存的值是规范的 `owner/repo` 短名（绝不是浏览器自己挑的 URL） | 来源仍只能手工添加——宿主根目录和允许清单都不会被自动加进去；有界的插件私有键 `dshmu.update.sources.v1` 与 20 行上限不变；编辑或删除某行只清掉该来源的结果；打开弹窗、刷新统计、增删改行、storage 事件、浏览页面依旧**一个** versions / preview / 远程请求都不发 |
+| 🗂 **本地选择器仍然有界** | 意图不变：它是一次**显式填路径**，不是浏览宿主机 | versions 路由的 `dir` 仍然**必填**——不带参数的调用以 `dir-required` 拒绝且**零文件系统访问**；宿主没派生出的目录是 `dir-not-allowed`；`GET local-update/metadata` 仍然**不扫描**；`GET local-update/latest` 仍然 **410 退役** |
+| ☁️ **GitHub 仓库 Releases 作为来源** | 同一条载体、同一道连接围栏上新增两个**只接受 POST** 的路由：`remote-update/releases`（对固定主机 `api.github.com` 发一次 GET，**只列发行版、不下载任何资产**）与 `remote-update/release-preview`（先查该 tag，再最多下载一个有界 `.tgz` 和它的 `SHA256SUMS.txt`，摘要交叉校验后私有暂存，谁都不自动安装）。过期、预发布、草稿、没有 `.tgz`、**或缺少 `SHA256SUMS.txt` 附带文件**的发行版仍然**列出来**并带稳定原因码和「不可安装」——附带文件是**可安装的硬性前提**而非加分项，触到上限的页会回报 `truncated` / `next`，而不是悄悄少给几条 | `remoteUpdateEnabled` 仍是**唯一开关**且**默认关闭**；仓库必须命中 `remoteUpdateAllowedRepos`——配置里非空的清单会**替换**默认集合，且永远不能靠前缀或通配放宽；你填写的地址越界时，在为它发出任何请求之前就被拒绝；重定向落进未列出的仓库时那一跳被拒绝、该仓库不会被访问；不解压、不执行、不安装、不重启；浏览器从不直连远端主机 |
+
+**分页的诚实性。** 一次列出**只取一页**：最多 `perPage = 100` 行，`page` 在 1 到文档写明的安全上限
+**20** 之间（回答里会回显 `limits: { maxPages: 20, perPage: 100 }`），要往后翻只能你再按一次「检查」。这个
+上限是止损，**不是「列全了」的记号**：撞到上限时回答 `truncated: true`，也就是说停在上限的那一页被报为
+**不完整**，绝不会被当成「所有发行版」。只有当上游 `Link: rel="next"` 与本 Host 自己会拼出的地址逐字节一致时
+才会给出 `next`；否则是 `next: null` 且 `pagination: 'link-invalid'`。匿名请求撞上 GitHub 约 60 次/小时/IP
+的配额时，回答是带 `retryAfterSeconds` 与 `resetAt` 的 `503 rate-limited`——与 `502 remote-unreachable`
+明确区分——且不重试、不用 ETag 条件请求（匿名的条件请求照样扣配额）、也不会拿「部分成功」冒充一次完整列表。
+
+**值得单独点名的一个安全修复。** GitHub 今天对 `releases/download/…` 会 `302` 跳转到
+`release-assets.githubusercontent.com`，所以这个主机要和 `objects.githubusercontent.com` 一起进默认
+资产清单——否则每次下载都过不了精确主机匹配。每一跳仍然重新校验（https、不含 `@`、只允许默认端口、
+不许 IP 字面量、不许本地专用后缀、白名单、体积、截止时间、地址围栏），配置了代理仍然拒绝
+（`proxy-unsupported`）且绝不绕过。同时**已有的** `remote-update/preview` 路由只会更严：`github.com`
+的发行版资产 URL 若其 `owner/repo` 不在允许清单里，现在直接 `repo-not-allowed`，而过去只看主机加形状。
+
+### 测试计划（0.2.16 这条线：会声称什么，不会声称什么）
+
+| 步骤 | 在哪里跑 | 本工作树的状态 |
+|---|---|---|
+| `npm run check:base` —— 元数据、补丁行、语言包、文档、仓库内隔离 | 本工作树 | 每个候选都跑；不需要夹具，也不需要 DSH |
+| `npm run build` → `npm run test:host` → `npm run test:client` → `npm test` → `npm run pack:local` → 打包之后逐项断言（`files` 白名单对 `tar tzf`、`SHA256SUMS.txt`、`node --check`、JSON/YAML 解析） | 本工作树，产物进 `artifacts/v0.2.16/` | **本树什么都没跑（2026-12-07），只有 `npm run check:base` 退出 0**——它同时如实报出 `cordis.patch.yml` 里那一条刻意留下的 `0.2.16-contract` TODO 标记，也就是下面还欠的证据。`src/client/index.ts` 是样式线冻结的那一份（`312834e8…f6df`，514 087 B），该线自报在这份文件上全绿（136 通过 `test/client/check.mjs` + 24 通过 `test/client/chart213.mjs` = 160 / 0 失败，其中三条是 v0.2.16 新增）；本树不替它重跑。**仍欠：** `node scripts/build.mjs`、`npm run test:host`、`npm test`（b5 已按新视觉契约改写——共享可见半径、色板填充、自带描边/线宽取消、`stroke` 属性取代 inline style、不再有专属 `TOTAL_COLOR`——而在 `dist/` 缺席时它会 skip）、`npm run pack:local` 与打包后的逐项断言；本树既无 `dist/` 也无 `artifacts/v0.2.16/`。Host 源文件与 0.2.14 逐字节相同（`e255666d…f638`，253 797 B），0.2.15 装的也是同一份，所以 0.2.14 的那份结果（2026-12-05：249 通过 / 0 失败，重建产物一致）说的就是这同一批字节：那是继承来的，不是本树重跑的 |
+| `npm run check:history --fixtures <目录>` —— 前代发行包与其已公布校验和 | 单独显式调用，外部夹具 | 干净工作树里**按设计跳过**；缺夹具要列缺项，绝不算通过 |
+| `npm run check:dsh` / `install-check` —— 在一次性 `DSH_HOME` 里做配置装配探针 | 只在隔离环境 | **2026-12-05 已运行并通过**，目标运行时是本机 `dsh 0.2.3-alpha.3`，两者都带 `--require-dsh`（缺运行时即判失败，不算跳过）：`offline-check` 退出 0、`install-check` 退出 0，`DSH_HOME`/`TMPDIR` 重定向到 `.cache/assembly` 下并已清理。仅隔离——没有真装进 profile、没有激活、没有重启、没有页面渲染，也没有执行任何 `pnpm` |
+| 真装进某个 profile、重启、看页面渲染、看应用内 Plugins 详情 | 某个 DSH 实例 | **没有安装**——本工作树只做元数据、文档、脚本与集成测试 |
+| DSH Web **`0.2.3-alpha.3`** | 本机 `dsh --version` | **本发行版唯一目标运行时。** `engines.dsh` 是精确钉住的 `"0.2.3-alpha.3"`：DSH 用 `includePrerelease` 求值区间（已装 `dsh-app-boot/src/plugin-compatibility.ts:51-53`），所以 `">=0.2.2-0 <0.3.0"` 这类写法会把 `0.3.0-alpha.1` 等从未测过的预发布版一起承诺下来。钉住就是宁可拒绝，不做承诺。在它上面实测的是：静态源码对照（见下）与隔离 `--dump-config` 探针；**没有**真机安装与页面渲染 |
 
 ## 快速开始 —— 下载哪个文件、怎么校验、怎么装
 
@@ -84,7 +188,7 @@ dsh plugin --profile <profile 名> add ./local-dsh-model-usage-0.2.12.tgz
   `already-installed` 失败且什么都不改。回滚就是同一条官方路径换回上一个 tarball。用 tarball 装的包在
   图形界面里**没有 Versions / Update 区块**，所以较早的版本永远不会被自动推荐给你。
 - **不要从 `main` 分支或 `github:` 源码安装**：那样装到什么取决于当天的提交，而且需要批准构建脚本。
-- **绝不要同时启用两个版本**（0.1.0 … 0.2.11 与 0.2.12 只能留一个）：两份同时生效会重复计数，
+- **绝不要同时启用两个版本**（0.1.0 … 0.2.15 与 0.2.16 只能留一个）：两份同时生效会重复计数，
   并把同样的路由注册两次。
 
 重启之后，在侧栏打开「用量统计」。
@@ -93,9 +197,9 @@ dsh plugin --profile <profile 名> add ./local-dsh-model-usage-0.2.12.tgz
 
 | 说法 | 证据类别 |
 |---|---|
-| 支持 DSH `>=0.2.2-0 <0.3.0` | **声明**——取自 `package.json` 的 `engines.dsh`；DSH 在安装与启动时校验这个区间。写 `-0` 是刻意的：semver 把 `0.2.2-rc.3` 排在 `0.2.2` **之前**，只写 `>=0.2.2` 就会拒掉本插件要跑的那些 0.2.2 预发布版。 |
+| 支持 DSH 精确 `0.2.3-alpha.3` | **声明**——取自 `package.json` 的 `engines.dsh`，并由构建门与 `b19` 强制等于 `scripts/compat-baseline.mjs` 的 `ENGINES_DSH`。DSH 在安装与启动时校验该串；钉死是刻意的：因为 `includePrerelease`，任何 `<X.Y.Z` 上界都等于对该线的预发布版作出承诺。 |
 | 区间逻辑与文档里每条契约在干净检出上成立 | **离线实测**——`npm run check:base`、`npm run build`、`npm run test:all`（host 单测 + client harness + 集成测试），全部用合成夹具、全程不联网。 |
-| 与 DSH `0.2.2-rc.3` 的关系 | **静态对照**该安装的源码与文档，并未在它内部执行。 |
+| 与 DSH `0.2.3-alpha.3` 的关系 | **静态对照**该安装的源码与文档，并未在它内部执行：carrier 围栏（`dsh-host-webserver` 的 `auth: 'required'`，`lib/types/index.d.ts:105-113`、`:784-794`）、模块加载器注册形状（`dsh-client-modules/src/client/system.ts:178-199`）、共享模块表已是 React 19.3.1（`dsh-web-frontend/dist/assets/index-BeE8uOOg.js`）、ui-slots / ui-primitives / ui-dockkit 改为 `immediately: true` 动态行。没有在该运行时内执行过本包任何代码。 |
 | 装进真实 profile、真实浏览器渲染、真实重启 | **没有安装、没有试装**：这是一次源码发布，本仓库没有任何东西被装进任何机器、启用、重启或替换，产物像素也从没在真实 DSH 页面里看过。上面每一条区间说法在你自己跑一遍之前都只是声明。 |
 
 真正会碰 DSH 安装的探测刻意留在构建/测试/打包之外：`npm run check:dsh` 与 `npm run install-check`
@@ -112,7 +216,7 @@ profile——但这里没有运行它们，所以应用内界面按**未验证**
 npm run check:base   # 元数据 / patch 行 / locale / 文档 / 图标 / 公开树卫生
 npm run build        # 门禁校验源码，产出 dist/
 npm run test:all     # host 单测 + client harness + 集成测试
-npm run pack:local   # -> ./artifacts/v0.2.12/local-dsh-model-usage-0.2.12.tgz + SHA256SUMS.txt
+npm run pack:local   # -> ./artifacts/v0.2.16/local-dsh-model-usage-0.2.16.tgz + SHA256SUMS.txt
 ```
 
 源码构建出的包与 Release 资产是同一套布局、同一份白名单，但它**不是**已发布的那个产物：Release 只从
@@ -136,6 +240,14 @@ DSH_MODEL_USAGE_FIXTURE_ROOT=<目录> npm run check:history   # 发布历史，�
 **没数出来的是不是就算 0？**
 不是。provider 没回传可用 Token 的那次调用照样计入 `requests` 与 `unknownRequests`，但**不贡献任何
 Token，绝不补零**。「未上报」和「零用量」在同一张表里是两回事。
+
+0.2.13 的**图表**遵守同一条规则，但它有一处画法上的差别值得说清楚，因为两种「缺失」在图上并不一样。
+存在桶（`01:00`、`12:00`）只用来确定某个窗口确实发生过；同一条 provider × model 序列里，两个已上报点
+**之间**缺席的桶会按 **0 走折线**——线降到 0 而不是断开，也不会为它额外造一个可聚焦圆点。这是对一个
+**确实发生过的桶**的绘制决定，**不是**「上报过 Token」的断言：这个桶不向小计贡献任何值，悬浮框里也
+仍然区分得出来。而显式**未知**的值会让折线**断开**，不是按 0 补上；首个上报点之前、末个上报点之后从未
+发生过的桶、不在当前页的桶、启用之前的桶以及未来的桶**根本不画**。所以「未知」「没有请求」「不在本页」
+和「两点之间按 0 连线」在同一张图上始终是四件不同的事。
 
 **为什么和账单对不上？**
 只数 Token，不算钱：页面不做任何换算，也不带价格来源。`uncachedInputTokens`、`cacheReadTokens`、

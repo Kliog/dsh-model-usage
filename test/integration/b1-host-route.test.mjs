@@ -12,8 +12,8 @@
 import { existsSync } from 'node:fs'
 import test from 'node:test'
 import {
-  DIST_HOST, findSummaryRoute, loadHost, makeFakeCtx, mockReq, mockRes, parseJson,
-  ROUTE_PATH, seedEnabledAt, tempDshHome, TOTALS_FIELDS,
+  DIST_HOST, expectOwnerRefusal, findSummaryRoute, GUEST_PEER, loadHost, makeFakeCtx, mockReq,
+  mockRes, OWNER_PEER, parseJson, ROUTE_PATH, seedEnabledAt, tempDshHome, TOTALS_FIELDS,
 } from './helpers.mjs'
 
 const hostReady = existsSync(DIST_HOST)
@@ -202,19 +202,30 @@ test('host route contract', { skip: hostReady ? false : 'dist/index.js not built
     }
   })
 
-  t.test('connection auth gate short-circuits before any data access', async t2 => {
-    for (const rejection of [403, 401]) {
-      const gatedCtx = makeFakeCtx({ connection: { requestRejection: () => rejection } })
-      await mod.apply(gatedCtx, {})
-      const gatedRoute = findSummaryRoute(gatedCtx)
-      const res = await callHandler(gatedRoute.handler, '?period=total&tz=UTC')
-      if (res.statusCode !== rejection) {
-        throw new Error(`requestRejection=${rejection}: expected status passthrough, got ${res.statusCode}`)
-      }
-      if (res.body !== null && res.body !== undefined && String(res.body).length > 0) {
-        throw new Error(`rejection ${rejection} must not carry a JSON body`)
-      }
+  t.test('auth happens before any data access: carrier admission, then the handler fails closed', async t2 => {
+    // 0.2.14 replaces `connection.requestRejection` (removed from DSH in 0.2.2-rc.3) with the
+    // carrier's own admission: a route registered `auth: 'required'` is only ever invoked with an
+    // admitted peer, and an unadmitted request is answered by the carrier without reaching this
+    // plugin. The handler still owes a fail-closed answer when it is handed nothing, or a
+    // non-owner, and that answer must cost no ledger read.
+    const unadmitted = makeFakeCtx({ peer: 'none' })
+    await mod.apply(unadmitted, {})
+    const denied = await callHandler(findSummaryRoute(unadmitted).handler, '?period=total&tz=UTC')
+    if (denied.statusCode !== 503) {
+      throw new Error(`an unadmitted request must be answered 503 by the carrier, got ${denied.statusCode}`)
     }
-    t2.diagnostic('auth passthrough verified for 403 and 401')
+
+    const admitted = makeFakeCtx()
+    await mod.apply(admitted, {})
+    const route = findSummaryRoute(admitted)
+    for (const [label, peer] of [['missing peer', undefined], ['non-owner principal', GUEST_PEER]]) {
+      const res = mockRes()
+      await route.rawHandler(mockReq('GET', `${ROUTE_PATH}?period=total&tz=UTC`), res, peer)
+      expectOwnerRefusal(res, label)
+    }
+    const ok = await callHandler(route.handler, '?period=total&tz=UTC')
+    if (ok.statusCode !== 200) throw new Error(`the admitted owner peer must be served, got ${ok.statusCode}`)
+    t2.diagnostic('owner peer served; missing peer and guest both refused 403 before data access')
   })
+
 })

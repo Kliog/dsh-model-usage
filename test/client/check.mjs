@@ -36,6 +36,14 @@
  *   · 检查成功后仍需手动「检查」→ 预览 → 显式确认才走官方 RPC，永不自动安装；
  *   · 0.2.5 的布局不变量与日期导航不变量在新提示存在时仍然成立，
  *     新词典键 zh/en 对称且宿主回吐裸键时仍然回退内置词典。
+ * v0.2.15 追加（总量节点与模型点同权，只加不改口径）：
+ *   · 选择器助手拆成 model 与 total 两组 —— `chartPoints` 从此只数**模型**可见点，
+ *     0.2.1~0.2.13 那批「普通点」断言语义一字不动；总量点必须显式用 total* 断言。
+ *   · 隐藏全部模型后总量点仍在（且是图上唯一还能点/Tab 的东西），关掉总量图例则点、
+ *     热区、可聚焦元素一起消失；Tab 顺序里总量点排在所有模型点之后，
+ *     聚焦它出同一个 tooltip（2,005 tokens 这种三位分组精确值），blur 即清。
+ *   · UI_CONTRACT.radius 带一个 total 键；**v0.2.16 起 total === visible === 3**
+ *     （总量点不再有 4.5 这档专属尺寸），同时钉住「模型点半径仍是不变的那 3px」。
  */
 
 import { stripTypeScriptTypes, createRequire } from 'node:module';
@@ -393,9 +401,23 @@ function renderChart(timeline, overrides) {
     requestedPage: null,
   }, overrides || {}));
 }
-const chartPoints = (node) => byClass(node, 'dshmu-point');
 const chartSvg = (node) => byTag(node, 'svg')[0] || null;
+/*
+ * v0.2.15：总量点与模型点用同一套类名（`dshmu-point-node` / `dshmu-point` / `dshmu-hit`），
+ * 只多一个 `data-dshmu-total="true"` 的身份属性。这里把两组选择器拆开，好让 0.2.1 到
+ * 0.2.13 那批「普通点」断言的语义一字不动：`chartPoints` / `modelPointNodes` 仍然只数
+ * 模型点，总量点必须显式用 `total*` 版本去断言。
+ */
+const isTotalNode = (node) => String((node && node.props || {})['data-dshmu-total']) === 'true';
+const markerNodes = (node) => byClass(node, 'dshmu-point');
+const chartPoints = (node) => markerNodes(node).filter((item) => !isTotalNode(item));
+const totalMarkers = (node) => markerNodes(node).filter(isTotalNode);
 const pointNodes = (node) => byClass(node, 'dshmu-point-node');
+const modelPointNodes = (node) => pointNodes(node).filter((item) => !isTotalNode(item));
+const totalPointNodes = (node) => pointNodes(node).filter(isTotalNode);
+const hitNodes = (node) => byClass(node, 'dshmu-hit');
+const modelHits = (node) => hitNodes(node).filter((item) => !isTotalNode(item));
+const totalHits = (node) => hitNodes(node).filter(isTotalNode);
 const tooltipNode = (node) => byClass(node, 'dshmu-chart-tooltip')[0] || null;
 const tooltipValue = (node) => {
   const tip = tooltipNode(node);
@@ -2051,7 +2073,16 @@ await test('chart: multiple providers get distinct stable colors; legend toggles
         tv('provider-b', 'model-beta', 2000),
       ]),
     ]));
-    assert.equal(overlapModel.y.max, 2000, 'y-axis must not stack independent series');
+    // v0.2.13：纵轴现在必须容得下总量线（该桶 2000+2000=4000），否则总线一画出来就被裁掉。
+    // 但「独立序列不堆叠」这条不变：模型仍然画在自己的 2000 高度上，只有轴变高。
+    assert.equal(overlapModel.y.max, 4000, 'y-axis must cover the per-bucket total line');
+    {
+      const plotHeight = T.CHART.height - T.CHART.top - T.CHART.bottom;
+      assert.ok(Math.abs(T.chartYFor(overlapModel, 4000) - T.CHART.top) < 1e-6,
+        'total reaches the top of the plot, not beyond it');
+      assert.ok(Math.abs(T.chartYFor(overlapModel, 2000) - (T.CHART.top + plotHeight / 2)) < 1e-6,
+        'model series still plots its own value: series are not stacked');
+    }
 
     const colorA = T.colorForSeries('provider-a', 'model-alpha');
     const colorB = T.colorForSeries('provider-b', 'model-beta');
@@ -2062,11 +2093,12 @@ await test('chart: multiple providers get distinct stable colors; legend toggles
     const props = { timeline, tz: 'Asia/Shanghai', t, requestedPage: null };
     const first = renderFrame(T.UsageChart, props);
     const legend = byClass(first.node, 'dshmu-legend-item');
-    assert.equal(legend.length, 2);
+    // v0.2.13：图例多出一条「总量（本页逐桶）」，模型条目本身仍是两个。
+    assert.equal(legend.length, 3);
     assert.ok(textOf(legend[0]).includes('provider'));
     assert.equal(chartPoints(first.node).length, 4); // A 2 known + B 2 known
     const swatches = byClass(first.node, 'dshmu-swatch');
-    assert.equal(swatches.length, 2);
+    assert.equal(swatches.length, 3, 'two model swatches + the total swatch');
     assert.ok(swatches.some((s) => s.props.style.background === colorA));
     assert.ok(swatches.some((s) => s.props.style.background === colorB));
 
@@ -2074,7 +2106,7 @@ await test('chart: multiple providers get distinct stable colors; legend toggles
     assert.equal(target.props['aria-pressed'], true);
     target.props.onClick();
     const second = renderWithFrame(first.frame, T.UsageChart, props);
-    assert.equal(byClass(second.node, 'dshmu-legend-item').length, 2, 'legend keeps both entries');
+    assert.equal(byClass(second.node, 'dshmu-legend-item').length, 3, 'legend keeps all entries (2 models + total)');
     assert.equal(
       byClass(second.node, 'dshmu-legend-item').find((item) => textOf(item).includes('provider-b')).props['aria-pressed'],
       false,
@@ -2083,8 +2115,28 @@ await test('chart: multiple providers get distinct stable colors; legend toggles
     const aLegend = byClass(second.node, 'dshmu-legend-item').find((item) => textOf(item).includes('provider-a'));
     aLegend.props.onClick();
     const third = renderWithFrame(first.frame, T.UsageChart, props);
+    // v0.2.15 改口径：隐藏全部模型之后，「模型点」归零，但总量点必须留在图上——
+    // 这正是用户当初要的东西（周一只剩一个日桶时也要能点开看总量）。
+    assert.equal(chartPoints(third.node).length, 0, 'no model marker survives hiding every model');
+    assert.equal(totalMarkers(third.node).length, 3, 'the total keeps one marker per known bucket');
+    assert.equal(totalPointNodes(third.node).length, 3, '…each of them focusable');
+    assert.equal(totalHits(third.node).length, 3, '…each with its own hot zone');
+    // v0.2.13：隐藏全部模型不再清空画布——总量线独立于图例隐藏，仍然画着，
+    // 上方给一句「已隐藏全部模型曲线」的提示（不再是「已隐藏全部图例」的空态）。
+    assert.ok(!textOf(third.node).includes('已隐藏全部图例'), 'the all-hidden empty state is gone');
+    assert.ok(textOf(third.node).includes('已隐藏全部模型曲线'), 'hint that models are hidden but the total remains');
+    const surviving = byClass(third.node, 'dshmu-series-line');
+    assert.equal(surviving.length, 1, 'only the total path survives hiding every model');
+    assert.equal(surviving[0].props['data-dshmu-total'], 'true');
     assert.equal(chartPoints(third.node).length, 0);
-    assert.ok(textOf(third.node).includes('已隐藏全部图例'));
+    // 总量自己的图例开关关掉它：点、热区、可聚焦元素一起消失（0.2.15 之后这才是「隐藏」该有的样子）。
+    // 再把总量线也关掉，才回到 0.2.x 的「已隐藏全部图例」空态。
+    byClass(third.node, 'dshmu-legend-item')
+      .find((item) => item.props['data-dshmu-total'] === 'true')
+      .props.onClick();
+    const fourth = renderWithFrame(first.frame, T.UsageChart, props);
+    assert.equal(chartSvg(fourth.node), null, 'everything hidden: no chart canvas');
+    assert.ok(textOf(fourth.node).includes('已隐藏全部图例'));
   });
 });
 
@@ -2289,8 +2341,11 @@ await test('chart point node: grouped exact value, halo/visible/hit circles, hit
   ]);
   const { node } = renderChart(timeline);
   const nodes = pointNodes(node);
-  assert.equal(nodes.length, 1, 'one point node for one known value');
+  // v0.2.15：同一个已知桶现在有两个节点——模型点 + 总量点（这个桶只有 a 上报，两者数值相同）。
+  assert.equal(modelPointNodes(node).length, 1, 'one model point node for one known value');
+  assert.equal(totalPointNodes(node).length, 1, '…plus one total point for the same bucket');
   const g = nodes[0];
+  assert.equal(isTotalNode(g), false, 'model points come first: DOM/Tab order unchanged for ordinary points');
   const key = seriesOf('provider-a', 'model-alpha');
   assert.equal(String(g.props.className).includes('dshmu-point-node'), true);
   assert.equal(g.props['data-dshmu-point'], 'true');
@@ -2325,7 +2380,13 @@ await test('chart point node: grouped exact value, halo/visible/hit circles, hit
   assert.equal(T.POINT_RADIUS, 3);
   assert.equal(T.POINT_HALO_RADIUS, 7);
   assert.equal(T.POINT_HIT_RADIUS, 11);
-  assert.deepEqual(T.UI_CONTRACT.radius, { visible: 3, halo: 7, hit: 11 });
+  // v0.2.16：total 键保留，但值与普通可见点相同 —— 总量线不再有任何专属尺寸。
+  assert.deepEqual(T.UI_CONTRACT.radius, { visible: 3, halo: 7, hit: 11, total: 3 });
+  assert.equal(T.TOTAL_POINT_RADIUS, 3, '0.2.16: the total point has no size tier of its own');
+  assert.equal(T.TOTAL_POINT_RADIUS, T.POINT_RADIUS,
+    'TOTAL_POINT_RADIUS is an alias of POINT_RADIUS: re-specialising it must fail here first');
+  assert.equal(T.UI_CONTRACT.radius.total, T.UI_CONTRACT.radius.visible, '…and the contract says the same');
+  assert.equal(T.UI_CONTRACT.totalPoint, '.dshmu-total-point');
   assert.equal(T.UI_CONTRACT.point, '.dshmu-point-node');
   assert.equal(T.UI_CONTRACT.tooltip, '.dshmu-chart-tooltip');
   assert.equal(T.TOOLTIP_ID, 'dshmu-chart-tooltip');
@@ -2496,7 +2557,8 @@ await test('chart focus/Tab: every point is tabbable in stable order, focus tool
   const { frame, node } = renderFrame(T.UsageChart, props);
   const nodes = pointNodes(node);
   const model = T.buildChartModel(timeline);
-  assert.equal(nodes.length, 6, '2 series x 3 points');
+  assert.equal(modelPointNodes(node).length, 6, '2 series x 3 points');
+  assert.equal(totalPointNodes(node).length, 3, 'v0.2.15: one total point per bucket, same page');
   assert.equal(nodes.every((item) => item.props.tabIndex === 0), true, 'all point groups tabindex=0');
   assert.equal(nodes.every((item) => item.props.role === 'button'), true);
   const expected = [];
@@ -2505,8 +2567,22 @@ await test('chart focus/Tab: every point is tabbable in stable order, focus tool
       if (series.values[index] !== null) expected.push(series.key + '#' + index);
     }
   });
-  assert.deepEqual(nodes.map((item) => item.props['data-dshmu-series'] + '#' + item.props['data-dshmu-point-index']), expected,
+  assert.deepEqual(modelPointNodes(node).map((item) => item.props['data-dshmu-series'] + '#' + item.props['data-dshmu-point-index']), expected,
     'Tab order = visible series stable order, then point index');
+  // v0.2.15：总量点排在所有模型点之后进 Tab 顺序（模型点的既有语义不变），
+  // 但它自己有 role=button / tabIndex=0 / aria-pressed，键盘走的是同一套 handler。
+  assert.deepEqual(totalPointNodes(node).map((item) => item.props['data-dshmu-point-index']), [0, 1, 2]);
+  assert.equal(nodes.slice(6).every(isTotalNode), true, 'the total is the last tabbable group');
+  const totalFirst = totalPointNodes(node)[0];
+  totalFirst.props.onFocus();
+  const focusedTotal = rerenderChart(frame, props);
+  assert.equal(stateOf(pointNodeFor(focusedTotal, T.TOTAL_SERIES_KEY, 0)), 'focused');
+  assert.equal(pointNodeFor(focusedTotal, T.TOTAL_SERIES_KEY, 0).props['aria-describedby'], T.TOOLTIP_ID);
+  assert.equal(tooltipNode(focusedTotal).props['data-dshmu-total'], 'true');
+  assert.equal(tooltipValue(focusedTotal), '2,005 tokens', 'interactionTimeline bucket 0 = 1000 + 1005');
+  pointNodeFor(focusedTotal, T.TOTAL_SERIES_KEY, 0).props.onBlur();
+  const blurredTotal = rerenderChart(frame, props);
+  assert.equal(tooltipNode(blurredTotal), null, 'blur clears the total tooltip exactly like a model point');
 
   const keyA = seriesOf('provider-a', 'model-alpha');
   const keyB = seriesOf('provider-b', 'model-beta');
@@ -2866,8 +2942,11 @@ await test('v0.2.8 axis: 24-point hour page drops the colliding tick, keeps 23:0
   assert.equal(boxes[boxes.length - 1].index, 23, '末位刻度保留');
   assertTicksClear(boxes, 1, 'hour 24');
   // 只减文字，不减数据。
-  assert.equal(byClass(chart.node, 'dshmu-point').length, 24, '24 个可见点全在');
-  assert.equal(byClass(chart.node, 'dshmu-hit').length, 24, '24 个透明热区全在');
+  assert.equal(chartPoints(chart.node).length, 24, '24 个模型可见点全在');
+  assert.equal(modelHits(chart.node).length, 24, '24 个模型透明热区全在');
+  // v0.2.15：总量点同样一点不少（这一页每桶都有已知值），但普通点的数量不被它改写。
+  assert.equal(totalMarkers(chart.node).length, 24, '24 个总量点也全在');
+  assert.equal(totalHits(chart.node).length, 24, '24 个总量热区也全在');
 });
 
 await test('v0.2.8 axis: 24-point day page keeps every label clear of its neighbours', async () => {
@@ -2877,7 +2956,8 @@ await test('v0.2.8 axis: 24-point day page keeps every label clear of its neighb
   assert.equal(boxes[0].index, 0, 'day: 首位刻度保留');
   assert.equal(boxes[boxes.length - 1].index, 23, 'day: 末位刻度保留');
   assertTicksClear(boxes, 1, 'day 24');
-  assert.equal(byClass(chart.node, 'dshmu-point').length, 24, 'day: 数据点不受取样影响');
+  assert.equal(chartPoints(chart.node).length, 24, 'day: 模型数据点不受取样影响');
+  assert.equal(totalMarkers(chart.node).length, 24, 'day: 总量点一桶不落');
 });
 
 await test('v0.2.8 axis: wide week (11-char) and month-segment pages never overlap at the edges', async () => {
@@ -2889,7 +2969,8 @@ await test('v0.2.8 axis: wide week (11-char) and month-segment pages never overl
   assert.equal(weekBoxes[0].index, 0, 'week: 首位刻度保留');
   assert.equal(weekBoxes[weekBoxes.length - 1].index, 23, 'week: 末位刻度保留');
   assertTicksClear(weekBoxes, 1, 'week 24');
-  assert.equal(byClass(weekChart.node, 'dshmu-point').length, 24, 'week: 数据点一个不减');
+  assert.equal(chartPoints(weekChart.node).length, 24, 'week: 模型数据点一个不减');
+  assert.equal(totalMarkers(weekChart.node).length, 24, 'week: 总量点一个不减');
 
   const segment = pageTimeline('month-segment', segmentStarts(24), 1, 2);
   const segmentChart = renderFrame(T.UsageChart, chartProps(segment));
@@ -2898,7 +2979,8 @@ await test('v0.2.8 axis: wide week (11-char) and month-segment pages never overl
   assert.equal(segmentBoxes[0].index, 0, 'month-segment: 首位刻度保留');
   assert.equal(segmentBoxes[segmentBoxes.length - 1].index, 23, 'month-segment: 末位刻度保留');
   assertTicksClear(segmentBoxes, 1, 'month-segment 24');
-  assert.equal(byClass(segmentChart.node, 'dshmu-point').length, 24, 'month-segment: 数据点一个不减');
+  assert.equal(chartPoints(segmentChart.node).length, 24, 'month-segment: 模型数据点一个不减');
+  assert.equal(totalMarkers(segmentChart.node).length, 24, 'month-segment: 总量点一个不减');
 });
 
 await test('v0.2.8 axis: 4-segment month page and 7-day week window print every label', async () => {
@@ -4047,13 +4129,20 @@ await test('v0.2.9 UI: one input routes by content — local preview, remote pre
     assert.equal(T.classifyUpdateSource('/tmp/x.zip').kind, 'dir', '非归档后缀按目录看待');
     assert.equal(T.classifyUpdateSource('/tmp/artifacts/').value, '/tmp/artifacts', '尾部斜杠被规范');
 
-    // 裸 github.com/owner/repo：原文留给输入框，提交前才补 https://。
+    // 0.2.13：github.com/owner/repo 与 canonical https 都是「仓库来源」，一律归一成 canonical
+    // 小写 owner/repo；带 /releases/download/… 的那条才是远程归档地址，仍走既有远程预检。
     const bare = T.classifyUpdateSource('github.com/owner/repo');
-    assert.equal(bare.kind, 'remote');
-    assert.equal(bare.value, 'github.com/owner/repo');
-    assert.equal(bare.url, 'https://github.com/owner/repo', '裸串绝不出门');
-    assert.equal(bare.remote, 'github');
-    assert.equal(bare.host, 'github.com');
+    assert.equal(bare.kind, 'repo');
+    assert.equal(bare.value, 'owner/repo');
+    assert.equal(bare.repo, 'owner/repo');
+    assert.equal(bare.url, null, '仓库来源永远不是一个 URL，也不是归档');
+    const canonical = T.classifyUpdateSource('  https://GitHub.com/Kliog/Dsh-Model-Usage/  ');
+    assert.equal(canonical.kind, 'repo');
+    assert.equal(canonical.repo, 'kliog/dsh-model-usage', 'canonical 形态一律小写、剥结尾斜杠');
+    const slug = T.classifyUpdateSource('kliog/dsh-model-usage');
+    assert.equal(slug.kind, 'repo', '无歧义的裸 owner/repo 也是仓库来源');
+    const asset = T.classifyUpdateSource('https://github.com/owner/repo/releases/download/v1.0.0/x.tgz');
+    assert.equal(asset.kind, 'remote', '多一段路径的是归档 URL，不是仓库');
 
     const plain = T.classifyUpdateSource('  https://objects.githubusercontent.com/a/b.tgz  ');
     assert.equal(plain.kind, 'remote');
@@ -4061,8 +4150,9 @@ await test('v0.2.9 UI: one input routes by content — local preview, remote pre
     assert.equal(plain.url, plain.value);
     assert.equal(plain.remote, 'https');
 
-    for (const invalid of ['', '   ', 'relative/x.tgz', 'owner/repo', 'http://github.com/o/r/x.tgz',
-      'https://user@github.com/o/r/x.tgz', 'ftp://host/x.tgz', 'relative/x.zip', 'tmp/x']) {
+    for (const invalid of ['', '   ', 'relative/x.tgz', 'http://github.com/o/r/x.tgz',
+      'https://user@github.com/o/r/x.tgz', 'ftp://host/x.tgz', 'relative/x.zip',
+      'github.com/o/r/releases', 'x.test/a', '../x.tgz', 'a/b/c']) {
       assert.equal(T.classifyUpdateSource(invalid).kind, 'invalid', '不可提交：' + JSON.stringify(invalid));
     }
     assert.equal(T.classifyUpdateSource('/' + 'a'.repeat(5000)).kind, 'invalid', '超过本机路径上限');
@@ -4087,18 +4177,19 @@ await test('v0.2.9 UI: one input routes by content — local preview, remote pre
       assert.deepEqual(JSON.parse(calls[0].init.body), { path: '/tmp/artifacts/v0.3.0/local-dsh-model-usage-0.3.0.tgz' });
       assert.equal(controller.getState().preview.origin, undefined, '本机预览没有 remote 来源');
 
+      // 0.2.13：仓库来源不是归档 —— 归档预检路由永远收不到它，本地就拦下，零请求。
       controller.setPath('github.com/owner/repo');
       await controller.preview();
-      assert.equal(calls.length, 2);
-      assert.equal(calls[1].url, T.REMOTE_PREVIEW_ENDPOINT, '远程地址只走远程预检');
-      assert.deepEqual(JSON.parse(calls[1].init.body), { url: 'https://github.com/owner/repo' }, '提交的是归一化后的 https 地址');
-      assert.equal(controller.getState().preview.origin, 'remote');
-      assert.equal(controller.getState().preview.spec, '/home/u/.dsh/model-usage/remote/local-dsh-model-usage-1.0.0-abc.tgz');
+      assert.equal(calls.length, 1, '仓库形态绝不进 remote-update/preview');
+      assert.equal(controller.getState().phase, 'editing');
+      const remoteOnly = T.classifyUpdateSource('https://github.com/owner/repo/releases/download/v1.0.0/x.tgz');
+      assert.equal(remoteOnly.kind, 'remote');
+      assert.equal(remoteOnly.url, 'https://github.com/owner/repo/releases/download/v1.0.0/x.tgz');
 
       // 识别不出：原地不动，零请求，零错误通道（短提示已经在输入框下面）。
       controller.setPath('not-an-address');
       await controller.preview();
-      assert.equal(calls.length, 2, '不可提交的输入不发任何请求');
+      assert.equal(calls.length, 1, '不可提交的输入不发任何请求');
       assert.equal(controller.getState().phase, 'editing');
       assert.equal(controller.getState().error, null, '不写 error 通道');
     } finally {
@@ -4488,8 +4579,8 @@ await test('v0.2.7 envelope: strict host shape, one row cap that counts as trunc
     'update.sourcesButton', 'update.sourcesTitle', 'update.sourceAdd', 'update.sourceDelete',
     'update.sourceHint', 'update.sourceHintDir', 'update.sourceKindDir', 'update.sourceKindArchive',
     'update.listError', 'update.listFailedDirNotAllowed', 'update.emptyNoSources', 'update.emptyAwaitCheck',
-    'update.rowsCount', 'update.metadataUnavailable', 'update.suggestTitle', 'update.suggestAdd',
-    'update.suggestSaved', 'update.suggestOrigin.config', 'update.sourceEdit', 'update.sourceEditSave',
+    'update.rowsCount', 'update.metadataUnavailable', 'update.browseTitle', 'update.browseList',
+    'update.browseChoose', 'update.suggestOrigin.config', 'update.sourceEdit', 'update.sourceEditSave',
     'update.rowOriginDir', 'update.runKindDir', 'update.runKindArchive', 'update.sourceErrorNotFound'];
   const translate = T.createTranslator(undefined);
   for (const key of keys) {
@@ -4575,11 +4666,12 @@ await test('v0.2.10 input surface: the main dialog has no free-text field, the s
       assert.equal(input.props.value, '');
       assert.equal(input.props.spellCheck, false);
       assert.equal(input.props.autoComplete, 'off');
-      assert.equal(input.props['aria-describedby'], T.SOURCE_MANAGER_DESC_ID);
+      // 0.2.13：顶部说明段落删除后，输入框指向仍然存在的那行短提示（不留悬空引用）。
+      assert.equal(input.props['aria-describedby'], T.UPDATE_HINT_ID);
       assert.ok(String(input.props.placeholder).includes('.tgz'), '占位仍说明接受的两类地址');
       const label = byTag(manager, 'label').find((item) => item.props.htmlFor === T.SOURCE_INPUT_ID);
       assert.ok(label, 'label 用 htmlFor 指向输入框');
-      assert.equal(textOf(label), '宿主机目录、归档路径或远程地址');
+      assert.equal(textOf(label), '宿主机目录、归档路径、GitHub 仓库或远程地址');
       assert.equal(byClass(manager, 'dshmu-source-add-btn')[0].props['data-dshmu-source-action'], 'add');
 
       // 输入框的 value 是组件自己的草稿，与 state.path 无关：改草稿绝不改提交目标。
@@ -5115,7 +5207,12 @@ await test('v0.2.11 normalize: host dirs, archives and https addresses in; crede
   assert.equal(T.normalizeSourceLink('/tmp/带 空格/pkg.tgz'), '/tmp/带 空格/pkg.tgz', '本机路径里的空格合法');
   assert.equal(T.normalizeSourceLink('/tmp/@scope/pkg.tgz'), '/tmp/@scope/pkg.tgz', '目录名里的 @ 不是凭据');
   assert.equal(T.normalizeSourceLink(REMOTE_ARCHIVE_12), REMOTE_ARCHIVE_12);
-  assert.equal(T.normalizeSourceLink('github.com/owner/repo'), 'https://github.com/owner/repo', '裸串补 https');
+  // 0.2.13：仓库形态存的是 canonical slug，不是 URL —— 存进去的串就是提交给 Host 的串。
+  assert.equal(T.normalizeSourceLink('github.com/owner/repo'), 'owner/repo');
+  assert.equal(T.normalizeSourceLink('https://GitHub.com/Kliog/Dsh-Model-Usage'), 'kliog/dsh-model-usage');
+  assert.equal(T.normalizeSourceLink('kliog/dsh-model-usage.git'), 'kliog/dsh-model-usage', '.git 尾巴归一掉');
+  assert.equal(T.normalizeSourceLink('owner/repo/releases'), null, '多一段路径就不是仓库形态');
+  assert.equal(T.normalizeSourceLink('owner/repo.tgz'), null, '归档后缀的裸串不当仓库');
   // 一律拒绝：空、相对、非归档、http、其它协议、控制符、超长。
   const rejected = [
     '', '   ', 'relative/pkg.tgz', '/tmp/a\u0000b', '/tmp/dir?x=1', '/tmp/dir#frag', '/c:/x', '/', 'https:/single',
@@ -5131,6 +5228,8 @@ await test('v0.2.11 normalize: host dirs, archives and https addresses in; crede
     '/tmp/pack.tgz\n/etc/passwd',
     '/' + 'a'.repeat(4096) + '.tgz',
     'https://github.com/' + 'b'.repeat(2048),
+    'github.com/owner/repo/releases', 'a/b/c', '../repo', './repo', 'x.test/a', 'owner/repo.tar.gz',
+    'owner/', 'https://github.com/o/r?token=1', 'https://github.com/o/r#frag',
     123, null, undefined, {}, [], true,
   ];
   for (const value of rejected) {
@@ -5147,7 +5246,7 @@ await test('v0.2.11 normalize: host dirs, archives and https addresses in; crede
 await test('v0.2.10 decode: hostile stored blobs drop entries by count, never into the list', async () => {
   const shape = T.decodeSourceStore(JSON.stringify({
     version: 1,
-    items: [LOCAL_ARCHIVE_10, REMOTE_ARCHIVE_12, 'https://x.test/a.tgz?token=1', 'relative/nope', ''],
+    items: [LOCAL_ARCHIVE_10, REMOTE_ARCHIVE_12, 'https://x.test/a.tgz?token=1', 'relative/nope.tgz', ''],
   }));
   assert.deepEqual(shape.items, [LOCAL_ARCHIVE_10, REMOTE_ARCHIVE_12]);
   assert.equal(shape.dropped, 3, '非法项只计数');
@@ -5301,7 +5400,7 @@ await test('v0.2.10 sources API: add/remove persist, reject hostile input, and m
   assert.deepEqual(controller.getState().sources.items, [LOCAL_ARCHIVE_10]);
   assert.equal(controller.addSource(LOCAL_ARCHIVE_10), 'duplicate');
   assert.equal(controller.addSource('https://x.test/a.tgz?token=SECRET'), 'invalid');
-  assert.equal(controller.addSource('relative/not-an-archive'), 'invalid');
+  assert.equal(controller.addSource('relative/not-an-archive.zip'), 'invalid');
   assert.equal(controller.addSource('/tmp/dir?x=1'), 'invalid', '目录带 query 也不落盘');
   assert.equal(controller.addSource(''), 'invalid');
   assert.deepEqual(controller.getState().sources.items, [LOCAL_ARCHIVE_10], '被拒绝的输入不进清单');
@@ -5589,7 +5688,7 @@ await test('v0.2.11 stale rows: deleting or editing one source drops exactly tha
   assert.equal(controller.getState().editingSource, null, '保存后退出编辑态');
   assert.deepEqual(JSON.parse(storage.last()).items, ['/tmp/b', '/tmp/d']);
   assert.equal(controller.updateSource(9, '/tmp/e'), 'not-found');
-  assert.equal(controller.updateSource(0, 'relative/nope'), 'invalid');
+  assert.equal(controller.updateSource(0, 'relative/nope.tgz'), 'invalid');
   assert.deepEqual(controller.getState().sources.items, ['/tmp/b', '/tmp/d'], '非法编辑不改清单');
   // 就地编辑的进入/退出零请求。
   const before = face.stats.calls.length;
@@ -5756,7 +5855,9 @@ await test('v0.2.10 i18n: every new key exists in zh and en with the same parame
     assert.equal(paramsOf(zh[key]), paramsOf(en[key]), '参数槽位不一致：' + key);
   }
   // 关键槽位逐个钉住，防止文案漂移后测试还在过。
-  assert.equal(paramsOf(zh['update.sourcesDesc']), 'key,max');
+  assert.equal(paramsOf(zh['update.browseListAria']), 'path');
+  assert.equal(paramsOf(zh['update.installReleaseTip']), 'repo,tag');
+  assert.equal(paramsOf(zh['update.rowsHidden']), 'count,max');
   assert.equal(paramsOf(zh['update.sourcesCount']), 'count,max');
   assert.equal(paramsOf(zh['update.sourceErrorLimit']), 'max');
   assert.equal(paramsOf(zh['update.runRunning']), 'done,total');
@@ -5814,9 +5915,19 @@ await test('v0.2.10 gates: no new host route, no viewport units, still one verti
     '/api/dsh-model-usage/local-update/preview',
     '/api/dsh-model-usage/local-update/versions',
     '/api/dsh-model-usage/remote-update/preview',
+    '/api/dsh-model-usage/remote-update/release-preview',
+    '/api/dsh-model-usage/remote-update/releases',
     '/api/dsh-model-usage/summary',
-  ], '0.2.11 客户端只引用这 5 条路由：latest 已 retired，也没有 remote-update/status');
-  assert.equal(unique.length, 5);
+  ], '0.2.13 客户端引用这 7 条路由：latest 仍 retired，也没有 remote-update/status');
+  assert.equal(unique.length, 7);
+  // 0.2.13：两条新路由只有 POST 形态（镜像标签、预取、页面加载都碰不到列表）。
+  assert.equal(/request\(REMOTE_RELEASES_ENDPOINT, \{\s*method: 'POST'/.test(codeOnly), true,
+    '列表调用是 POST');
+  assert.equal(/request\(REMOTE_RELEASE_PREVIEW_ENDPOINT, \{\s*method: 'POST'/.test(codeOnly), true,
+    '预览调用是 POST');
+  assert.equal(/method: 'GET'[\s\S]{0,80}REMOTE_RELEASES_ENDPOINT/.test(codeOnly), false, '列表没有 GET 形态');
+  assert.equal((codeOnly.match(/REMOTE_RELEASES_ENDPOINT/g) || []).length, 3, '常量 + 一处调用 + 测试出口');
+  assert.equal((codeOnly.match(/REMOTE_RELEASE_PREVIEW_ENDPOINT/g) || []).length, 3, '同上');
   assert.equal(unique.some((route) => route.includes('status')), false, '不调用能力探测路由');
   assert.equal(unique.some((route) => route.endsWith('/latest')), false, '绝不调用已 retired 的 latest');
   assert.equal(source.includes('local-update/latest'), false, '源码里连那条路由的串都不出现');
@@ -5973,9 +6084,13 @@ await test('v0.2.10 a11y wiring: every dialog layer names a real title and descr
     // 来源管理两层：自己的标题/说明，主弹窗那对继续存在。
     controller.openSources();
     checkLayer(view.draw(), '来源管理', {
-      [T.SOURCE_MANAGER_TITLE_ID]: true, [T.SOURCE_MANAGER_DESC_ID]: true,
-      [T.UPDATE_TITLE_ID]: true, [T.SUBDIALOG_TITLE_ID]: false,
+      [T.SOURCE_MANAGER_TITLE_ID]: true, [T.UPDATE_TITLE_ID]: true,
+      [T.SUBDIALOG_TITLE_ID]: false, [T.SOURCE_BROWSE_TITLE_ID]: false,
     });
+    // 0.2.13：来源管理不再有说明节点（悬空 aria-describedby 比少一个引用更糟）。
+    assert.equal(T.SOURCE_MANAGER_DESC_ID, undefined, '说明 id 随说明段落一起删除');
+    const managerDialog = byClass(view.draw(), 'dshmu-source-manager')[0];
+    assert.equal(managerDialog.props['aria-describedby'], undefined, '这一层不再挂 describedby');
     controller.closeSources();
     // 确认层与回滚层各只有一份 SUBDIALOG_* id。
     rowActionButton(versionRowNode(view.draw(), '0.3.0')).props.onClick();
@@ -6269,7 +6384,228 @@ await test('v0.2.11 metadata failure degrades safely: rows are unknown and insta
   controller.dispose();
 }));
 
-await test('v0.2.11 suggestions: allowedRoots are offered, never auto-added; one click adds exactly one row', async () => {
+/* ---------------- v0.2.13：本地浏览选择层 + GitHub 仓库来源（全离线） ---------------- */
+
+/** 一份 Host 形状的 Releases 列表回执（宿主 lane §4/§5 冻结字段；无任何 URL 参与判定）。 */
+function releasesEnvelope(options) {
+  const opts = options || {};
+  const rows = opts.rows === undefined ? [
+    releaseRowFixture('v0.2.13', { installable: true, newer: true }),
+    releaseRowFixture('v0.2.13-rc.1', { installable: true, newer: true, prerelease: true,
+      reasons: ['prerelease'] }),
+    releaseRowFixture('v0.2.11', { installable: false, newer: false, reasons: ['version-not-newer'] }),
+    releaseRowFixture('v0.2.10-sums-missing', { installable: false, newer: true,
+      reasons: ['sums-missing', 'digest-unavailable'], asset: null }),
+    releaseRowFixture('not-a-version', { installable: false, newer: null, version: null,
+      reasons: ['tag-name-not-semver', 'no-tgz-asset'] }),
+  ] : opts.rows;
+  return {
+    source: { kind: 'repo', host: 'api.github.com', repo: opts.repo || 'kliog/dsh-model-usage' },
+    currentVersion: opts.currentVersion || '0.2.12',
+    page: opts.page || 1,
+    perPage: 100,
+    limits: { maxPages: opts.maxPages === undefined ? 20 : opts.maxPages, perPage: 100 },
+    releases: rows,
+    latest: rows[0],
+    truncated: opts.truncated === true,
+    next: opts.next === undefined ? null : opts.next,
+    pagination: opts.pagination || 'link-absent',
+    reason: opts.reason === undefined ? null : opts.reason,
+    rate: opts.rate === undefined ? null : opts.rate,
+  };
+}
+
+/** 一行 Release 的 Host 形状（可安装性由 Host 判定；客户端只再叠一道 hard 码闸）。 */
+function releaseRowFixture(tag, options) {
+  const opts = options || {};
+  const version = opts.version === undefined
+    ? String(tag).replace(/^v/, '') : opts.version;
+  return {
+    id: opts.id === undefined ? 1001 : opts.id,
+    tag,
+    version,
+    name: opts.name === undefined ? tag : opts.name,
+    prerelease: opts.prerelease === true,
+    draft: opts.draft === true,
+    publishedAt: opts.publishedAt === undefined ? '2026-11-20T08:00:00Z' : opts.publishedAt,
+    createdAt: '2026-11-20T07:59:00Z',
+    newer: opts.newer === undefined ? true : opts.newer,
+    installable: opts.installable === true,
+    reasons: opts.reasons === undefined ? [] : opts.reasons,
+    asset: opts.asset === null ? null : (opts.asset || {
+      name: 'local-dsh-model-usage-' + version + '.tgz',
+      size: 12345, state: 'uploaded',
+      digest: 'a'.repeat(64), sums: true,
+    }),
+  };
+}
+
+/** 走真协议层的仓库 face：只把「传输」换成记录请求的内存桩。 */
+function fakeRepoFace(options) {
+  const opts = options || {};
+  const log = [];
+  let concurrent = 0;
+  let maxConcurrent = 0;
+  const transport = async (url, init) => {
+    concurrent += 1;
+    maxConcurrent = Math.max(maxConcurrent, concurrent);
+    if (opts.delayMs) await new Promise((resolve) => setTimeout(resolve, opts.delayMs));
+    log.push({ url, method: init && init.method, body: init && init.body });
+    let status = 200;
+    let body = {};
+    if (url === T.REMOTE_RELEASES_ENDPOINT) {
+      if (opts.releasesStatus !== undefined) status = opts.releasesStatus;
+      body = typeof opts.releases === 'function'
+        ? opts.releases(JSON.parse(init.body)) : (opts.releases || releasesEnvelope());
+    } else if (url === T.REMOTE_RELEASE_PREVIEW_ENDPOINT) {
+      if (opts.previewStatus !== undefined) status = opts.previewStatus;
+      body = typeof opts.preview === 'function'
+        ? opts.preview(JSON.parse(init.body)) : (opts.preview || repoPreviewFixture());
+    } else if (url === T.VERSIONS_ENDPOINT) {
+      body = opts.versions === undefined ? versionsEnvelope() : opts.versions;
+    } else if (url === T.METADATA_ENDPOINT) {
+      body = opts.metadata === undefined ? metadataEnvelope() : opts.metadata;
+    } else if (url === T.PREVIEW_ENDPOINT) {
+      status = 500; body = { error: 'should-not-be-called' };
+    } else if (url === T.REMOTE_PREVIEW_ENDPOINT) {
+      status = 500; body = { error: 'should-not-be-called' };
+    }
+    concurrent -= 1;
+    return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) };
+  };
+  const face = T.createLocalUpdateFace(undefined, transport, transport, transport, transport, transport);
+  return {
+    face, log,
+    concurrentPeak: () => maxConcurrent,
+    countOf(url) { return log.filter((item) => item.url === url).length; },
+  };
+}
+
+/** 一份合法的 release-preview 回执（staged 本机 spec + tag 同版本 + 校验和依据）。 */
+function repoPreviewFixture(options) {
+  const opts = options || {};
+  const repo = opts.repo || 'kliog/dsh-model-usage';
+  const tag = opts.tag || 'v0.2.13';
+  const version = opts.version === undefined ? tag.replace(/^v/, '') : opts.version;
+  return {
+    spec: opts.spec === undefined
+      ? 'file:/home/u/.dsh/model-usage/remote/local-dsh-model-usage-' + version + '-ab.tgz' : opts.spec,
+    name: opts.name === undefined ? '@local/dsh-model-usage' : opts.name,
+    version,
+    source: opts.source === undefined
+      ? { kind: 'repo', host: 'github.com', repo, tag, path: '/' + repo + '/releases/download/' + tag + '/local-dsh-model-usage-' + version + '.tgz' }
+      : opts.source,
+    archive: opts.archive === undefined
+      ? { filename: 'local-dsh-model-usage-' + version + '.tgz', bytes: 20480, sha256: 'ab', reused: false }
+      : opts.archive,
+    digest: opts.digest === undefined
+      ? { computed: 'c'.repeat(64), api: 'a'.repeat(64), sums: 'c'.repeat(64), basis: 'sums+api' }
+      : opts.digest,
+  };
+}
+
+await test('v0.2.13 source manager: the three explanatory blocks are gone, one Browse button sits between input and Add', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const t = T.createTranslator(undefined);
+    const fake = fakeVersionsFace({});
+    const controller = T.createLocalUpdateController(fake.face, { storage: fakeSourceStorage(), now: () => 1 });
+    const surface = renderUpdateSurface(t, fakeSource(readySnapshot(PAYLOAD_TOTAL)), controller);
+    controller.open();
+    await flush();
+    await flush();
+    controller.openSources();
+    const manager = byClass(surface.render().node, 'dshmu-source-manager')[0];
+    // 1) 顶部那段长说明整块不在（也不留任何悬空引用）。
+    assert.equal(byClass(manager, 'dshmu-update-hint').filter(
+      (p) => p.props.id === 'dshmu-source-manager-desc').length, 0, '顶部说明段落已删除');
+    assert.equal(manager.props['aria-describedby'], undefined, '这一层不再挂 aria-describedby');
+    assert.equal(T.SOURCE_MANAGER_DESC_ID, undefined, '说明 id 随段落一起删除');
+    assert.equal(T.DICTS.zh['update.sourcesDesc'], undefined, 'sourcesDesc 键不再存在');
+    assert.equal(T.DICTS.en['update.sourcesDesc'], undefined);
+    // 2) 中间那组「宿主机允许目录」的内联清单整块不在：元数据里有两条，界面上一条都不铺。
+    assert.equal(byClass(manager, 'dshmu-source-suggest').length, 0, '内联 allowedRoots 清单已删除');
+    assert.equal(byClass(manager, 'dshmu-suggest-row').length, 0, '一行建议都不渲染');
+    const roots = controller.getState().metadata.info.allowedRoots;
+    assert.equal(roots.length, 2, '元数据里确实有允许目录（只是不再内联铺出来）');
+    assert.deepEqual(controller.getState().sources.items, [], '没点之前一条来源都没有');
+    // 3) 底部那句删除说明整块不在。
+    assert.equal(T.DICTS.zh['update.sourcesStorageNote'], undefined, 'sourcesStorageNote 键已删除');
+    assert.equal(T.DICTS.en['update.sourcesStorageNote'], undefined);
+    assert.equal(textOf(manager).includes('不会删除任何文件'), false, '底部那句不再出现');
+    // 4) 输入区顺序：输入框 → 本地浏览 → 添加（唯一的浏览入口，夹在两者之间）。
+    const add = byClass(manager, 'dshmu-source-add')[0];
+    const kids = add.children;
+    assert.equal(kids[0].tag, 'label', '先是标签');
+    assert.equal(kids[1].tag, 'input');
+    assert.equal(kids[2].props['data-dshmu-source-action'], 'browse');
+    assert.equal(kids[3].props['data-dshmu-source-action'], 'add');
+    assert.equal(textOf(kids[2]), '本地浏览');
+    assert.equal(byClass(add, 'dshmu-source-browse-btn').length, 1, '只有一个本地浏览按钮');
+    assert.equal(kids[2].props['aria-haspopup'], 'dialog');
+    assert.equal(kids[2].props['aria-expanded'], false);
+    assert.equal(kids[1].props['aria-describedby'], T.UPDATE_HINT_ID, '输入框指向还在的那行短提示');
+    // 5) 点浏览之前：零请求；浏览按钮自己不提交任何东西。
+    const before = fake.metadataCalls.length + fake.versionsCalls.length + fake.previewCalls.length;
+    kids[2].props.onClick();
+    assert.equal(controller.getState().subdialog, 'browse');
+    assert.equal(fake.metadataCalls.length + fake.versionsCalls.length + fake.previewCalls.length,
+      before, '打开选择层零请求（不扫描、不补取元数据）');
+    controller.dispose();
+  });
+});
+
+await test('v0.2.13 browse layer: zero requests on open, one explicit List per click, only allowed roots', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const t = T.createTranslator(undefined);
+    const fake = fakeVersionsFace({});
+    const controller = T.createLocalUpdateController(fake.face, { storage: fakeSourceStorage(), now: () => 1 });
+    const surface = renderUpdateSurface(t, fakeSource(readySnapshot(PAYLOAD_TOTAL)), controller);
+    controller.open();
+    await flush();
+    await flush();
+    controller.openSources();
+    controller.openBrowse();
+    let node = surface.render().node;
+    const browse = byClass(node, 'dshmu-source-browse')[0];
+    assert.ok(browse, '选择层渲染出来');
+    assert.equal(browse.props['aria-labelledby'], T.SOURCE_BROWSE_TITLE_ID);
+    assert.equal(browse.props['aria-describedby'], T.SOURCE_BROWSE_DESC_ID);
+    assert.equal(byClass(node, 'dshmu-source-manager').length, 1, '来源管理那层保持挂载');
+    const rows = byClass(browse, 'dshmu-browse-row');
+    assert.deepEqual(rows.map((row) => row.props['data-dshmu-browse-root']),
+      ['/tmp/artifacts', '/var/lib/dsh/artifacts'], '候选只来自 metadata.allowedRoots');
+    assert.deepEqual(rows.map((row) => row.props['data-dshmu-suggest-origin']), ['workspace', 'config']);
+    assert.equal(byClass(browse, 'dshmu-browse-file').length, 0, '没点列出之前一行归档都没有');
+    const requests = fake.versionsCalls.length;
+    assert.equal(requests, 0, '打开这一层不列任何目录');
+    // 显式点「列出」→ 恰好一笔带 dir 的只读列表请求。
+    byClass(rows[0], 'dshmu-browse-list')[0].props.onClick();
+    await flush();
+    await flush();
+    assert.equal(fake.versionsCalls.length, 1, '一次点击一笔读取');
+    assert.equal(fake.versionsCalls[0].dir, '/tmp/artifacts');
+    assert.equal(fake.versionsFetchLog[0].url,
+      T.VERSIONS_ENDPOINT + '?dir=' + encodeURIComponent('/tmp/artifacts'), '只走既有的 ?dir= 形状');
+    node = surface.render().node;
+    const listed = byClass(node, 'dshmu-source-browse')[0];
+    const files = byClass(listed, 'dshmu-browse-file');
+    assert.equal(files.length, 3, 'Host 校验过几行就显示几行');
+    assert.deepEqual(files.map((row) => row.props['data-dshmu-browse-version']), ['0.3.0', '0.2.7', '0.2.6']);
+    // 界面里唯一的读取入口就是每行的「列出」：两行两条目录，别处没有第二处。
+    assert.equal(byClass(node, 'dshmu-browse-list').length, 2);
+    assert.equal(byClass(node, 'dshmu-source-browse')[0]
+      .props['data-dshmu-subdialog'], 'browse');
+    // 不在 allowedRoots 里的路径：本地就拒掉，零请求（这一层不是任意文件系统的入口）。
+    const before = fake.versionsCalls.length;
+    assert.equal(controller.listBrowseRoot('/etc'), 'not-allowed', '不在 allowedRoots 里 = 本地拒绝');
+    assert.equal(controller.listBrowseRoot('relative/dir'), 'invalid', '相对路径连形状都不过');
+    assert.equal(controller.listBrowseRoot('/tmp/artifacts/../etc'), 'not-allowed');
+    assert.equal(fake.versionsCalls.length, before, '被拒绝的路径不发任何请求');
+    controller.dispose();
+  });
+});
+
+await test('v0.2.13 browse layer: choosing backfills the draft only; cancel keeps it; nothing is added or fetched', async () => {
   await withNavigator(['zh-CN'], async () => {
     const t = T.createTranslator(undefined);
     const fake = fakeVersionsFace({});
@@ -6279,28 +6615,467 @@ await test('v0.2.11 suggestions: allowedRoots are offered, never auto-added; one
     controller.open();
     await flush();
     await flush();
-    assert.deepEqual(controller.getState().sources.items, [], '元数据里的允许目录绝不自动进清单');
     controller.openSources();
+    controller.setDraft('/tmp/typed-but-not-added.tgz');
+    controller.openBrowse();
     let node = surface.render().node;
-    const manager = byClass(node, 'dshmu-source-manager')[0];
-    const suggestions = byClass(manager, 'dshmu-suggest-row');
-    assert.deepEqual(suggestions.map((row) => row.props['data-dshmu-source-suggest']),
-      ['/tmp/artifacts', '/var/lib/dsh/artifacts']);
-    assert.deepEqual(suggestions.map((row) => row.props['data-dshmu-suggest-origin']), ['workspace', 'config']);
-    assert.equal(byClass(manager, 'dshmu-source-row').length, 0, '没有点之前一条来源都没有');
-    const before = fake.metadataCalls.length + fake.versionsCalls.length + fake.previewCalls.length;
-    byTag(suggestions[0], 'button')[0].props.onClick();
-    assert.deepEqual(controller.getState().sources.items, ['/tmp/artifacts'], '点一下才添加那一条');
-    assert.equal(byClass(surface.render().node, 'dshmu-source-manager')[0]
-      .props.children.length >= 0, true);
-    assert.equal(fake.metadataCalls.length + fake.versionsCalls.length + fake.previewCalls.length, before,
-      'suggest-add 只是一次本地写入：零请求');
+    byClass(node, 'dshmu-browse-list')[0].props.onClick();
+    await flush();
+    await flush();
     node = surface.render().node;
-    const savedRow = byClass(node, 'dshmu-source-row')[0];
-    assert.equal(savedRow.props['data-dshmu-source-kind'], 'dir');
-    assert.equal(savedRow.props['data-dshmu-source-value'], '/tmp/artifacts');
-    assert.equal(byClass(savedRow, 'dshmu-source-kind')[0] && true, true);
-    assert.deepEqual(JSON.parse(storage.last()).items, ['/tmp/artifacts'], '落盘的也只有被点过的那条');
+    const files = byClass(node, 'dshmu-browse-file');
+    const chosen = files[0].props['data-dshmu-browse-file'];
+    const before = fake.metadataCalls.length + fake.versionsCalls.length + fake.previewCalls.length;
+    byClass(files[0], 'dshmu-browse-choose')[0].props.onClick();
+    assert.equal(controller.getState().draft, chosen, '「选用」只回填输入框');
+    assert.equal(controller.getState().subdialog, 'sources', '回填后回到来源管理那一层');
+    assert.deepEqual(controller.getState().sources.items, [], '回填不等于添加：列表还是空的');
+    assert.equal(storage.last(), null, '这一次点击连存储都没碰过');
+    assert.equal(fake.metadataCalls.length + fake.versionsCalls.length + fake.previewCalls.length,
+      before, '选用这一步零请求');
+    // 界面上确实把它交给了输入框，且仍然要求用户点「添加」。
+    node = surface.render().node;
+    const manager = byClass(node, 'dshmu-source-manager')[0];
+    assert.equal(byClass(manager, 'dshmu-source-input')[0].props.value, chosen);
+    assert.equal(byClass(manager, 'dshmu-source-hint')[0].props['data-dshmu-hint'], 'archive');
+    byClass(manager, 'dshmu-source-add-btn')[0].props.onClick();
+    assert.deepEqual(controller.getState().sources.items, [chosen], '添加才是唯一写入点');
+    assert.equal(controller.getState().draft, '', '收下之后才清空草稿');
+    // 取消这条路：草稿一字不改，在途结果丢弃。
+    controller.setDraft('keeper');
+    controller.openBrowse();
+    byClass(surface.render().node, 'dshmu-browse-list')[0].props.onClick();
+    controller.closeBrowse();
+    assert.equal(controller.getState().draft, 'keeper', '取消不改草稿');
+    assert.equal(controller.getState().browse.status, 'idle', '选择层状态收干净');
+    await flush();
+    await flush();
+    assert.equal(controller.getState().browse.rows.length, 0, '迟到的那份列表不落地');
+    controller.dispose();
+  });
+});
+
+await test('v0.2.13 browse layer is a third layer: inert below, Esc only the top, focus returns to the opener', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const t = T.createTranslator(undefined);
+    const fake = fakeVersionsFace({});
+    const controller = T.createLocalUpdateController(fake.face, { storage: fakeSourceStorage(), now: () => 1 });
+    const surface = renderUpdateSurface(t, fakeSource(readySnapshot(PAYLOAD_TOTAL)), controller);
+    controller.open();
+    await flush();
+    await flush();
+    controller.openSources();
+    controller.openBrowse();
+    let node = surface.render().node;
+    const dialogs = byClass(node, 'dshmu-dialog');
+    assert.equal(dialogs.length, 3, '主弹窗 + 来源管理 + 选择层');
+    assert.equal(dialogs[0].props.inert, '', '主弹窗 inert');
+    assert.equal(dialogs[1].props.inert, '', '来源管理那层也 inert（它上面还有一层）');
+    assert.equal(dialogs[1].props['data-dshmu-dialog-inactive'], 'true');
+    assert.equal('inert' in dialogs[2].props, false, '最上层自己不 inert');
+    assert.equal(byClass(node, 'dshmu-dialog-layer')[0].props['data-dshmu-dialog-stacked'], 'true');
+    // 背景两层的键盘与遮罩都不参与：只有最上层收得到。
+    const self = { focus() {}, querySelectorAll: () => [], ownerDocument: {} };
+    dialogs[1].props.ref(self);
+    dialogs[1].props.onKeyDown({ key: 'Escape', preventDefault: () => { throw new Error('inert 层不该处理键盘'); } });
+    const backdrops = byClass(node, 'dshmu-subdialog-backdrop');
+    assert.equal(backdrops.length, 2, '来源管理与选择层各一块遮罩');
+    assert.equal(backdrops[0].props['data-dshmu-subdialog-layer'], 'sources');
+    assert.equal(backdrops[1].props['data-dshmu-subdialog-layer'], 'browse');
+    backdrops[0].props.onMouseDown({ target: self });
+    assert.equal(controller.getState().subdialog, 'browse', '点 inert 层的遮罩什么也不发生');
+    // 最上层 Esc：只收选择层，回到来源管理，主弹窗继续开着。
+    let prevented = 0;
+    dialogs[2].props.onKeyDown({ key: 'Escape', preventDefault: () => { prevented += 1; } });
+    assert.equal(prevented, 1, '最上层吃掉 Esc');
+    assert.equal(controller.getState().subdialog, 'sources');
+    assert.equal(controller.getState().open, true);
+    assert.equal(controller.getState().sourceManagerOpen, true, '别名仍然只由 subdialog 派生');
+    node = surface.render().node;
+    assert.equal('inert' in byClass(node, 'dshmu-dialog')[1].props, false, '回到来源管理后它自己恢复可交互');
+    // 焦点归还：卸载选择层时把焦点还给打开它的那个「本地浏览」按钮。
+    const focusSurface = fakeFocusSurface();
+    const opener = focusSurface.make('browse-button');
+    focusSurface.document.activeElement = opener;
+    await withDocument(focusSurface.document, () => {
+      controller.openBrowse();
+      const view = renderFrame(T.SourceBrowseDialog, {
+        t, state: controller.getState(), controller,
+      });
+      const inner = byClass(view.node, 'dshmu-source-browse')[0];
+      inner.props.ref(focusSurface.container);
+      const backdrop = byClass(view.node, 'dshmu-subdialog-backdrop')[0];
+      const frame = view.frame.children.get(backdrop.componentPath);
+      assert.ok(frame, '找到选择层自己的 frame');
+      const cleanup = frame.effects[0]();
+      assert.equal(focusSurface.container.focused, true, '挂载即接管焦点');
+      cleanup();
+      assert.equal(opener.focused, true, '归还给「本地浏览」按钮');
+    });
+    controller.dispose();
+  });
+});
+
+await test('v0.2.13 repo grammar: canonical slug in, never a URL out, no default row and no auto-fetch', async () => {
+  // 接受：canonical https、裸 github.com（www./.git/结尾斜杠）、无歧义的 owner/repo。
+  assert.equal(T.normalizeRepoSlug('https://github.com/Kliog/dsh-model-usage'), 'kliog/dsh-model-usage');
+  assert.equal(T.normalizeRepoSlug('github.com/Kliog/Dsh-Model-Usage'), 'kliog/dsh-model-usage');
+  assert.equal(T.normalizeRepoSlug('www.github.com/a/b'), 'a/b');
+  assert.equal(T.normalizeRepoSlug('github.com/a/b.git/'), 'a/b');
+  assert.equal(T.normalizeRepoSlug('kliog/dsh-model-usage'), 'kliog/dsh-model-usage');
+  // 拒绝：端口、query、fragment、凭据、多段路径、协议不对、点号开头、归档后缀、主机名样的首段。
+  for (const bad of [
+    'https://github.com:8080/a/b', 'https://github.com/a/b?x=1', 'https://github.com/a/b#frag',
+    'https://user@github.com/a/b', 'http://github.com/a/b', 'https://github.com/a/b/releases',
+    'https://github.com/a', 'https://github.com/a/b/c', 'x.test/a', '.hidden/repo', '../up/repo',
+    'owner/repo.tgz', 'owner/repo.tar.gz', 'a/', '/a/b', 'a\\b', 'a b/c', 'a/b#frag', '',
+    'https://gitlab.com/a/b',
+  ]) {
+    assert.equal(T.normalizeRepoSlug(bad), null, '不该当成仓库：' + bad);
+  }
+  // tag → 版本：只认 v<严格 semver> / <严格 semver>，且不带 +build。
+  assert.equal(T.releaseTagVersionOf('v0.2.13'), '0.2.13');
+  assert.equal(T.releaseTagVersionOf('0.2.13-rc.1'), '0.2.13-rc.1');
+  assert.equal(T.releaseTagVersionOf('v0.2.13+build5'), null, '构建元数据不在 tag 语法里');
+  assert.equal(T.releaseTagVersionOf('release-1'), null);
+  // 客户端绝不把 URL 交给 Host：仓库行提交的是 slug，不是任何链接。
+  assert.equal(T.normalizeSourceLink('https://github.com/Kliog/X'), 'kliog/x');
+  assert.equal(T.classifyUpdateSource('https://github.com/Kliog/X').url, null);
+  // 存储与恢复同一条口径（重复项按 canonical 归一后去重）。
+  const decoded = T.decodeSourceStore(JSON.stringify({
+    version: T.SOURCE_STORE_VERSION,
+    items: ['https://github.com/Kliog/Dsh-Model-Usage', 'kliog/dsh-model-usage'],
+  }));
+  assert.deepEqual(decoded.items, ['kliog/dsh-model-usage'], '同一个仓库不会存成两行');
+  assert.equal(decoded.dropped, 1);
+  // 零默认：全新控制器 + 零来源 ⇒ 列表为空、检查禁用，Host 的默认目标绝不出现。
+  const spy = requestSpyFace();
+  const controller = T.createLocalUpdateController(spy.face, { storage: fakeSourceStorage(), now: () => 1 });
+  controller.open();
+  await flush();
+  await flush();
+  assert.deepEqual(controller.getState().sources.items, [], '没有默认仓库来源');
+  assert.equal(controller.canRunCheck(), false, '零来源 ⇒ 唯一的「检查」disabled');
+  assert.equal(spy.log.length, 1, '除了既有的那一次不扫描元数据 GET，什么都不发');
+  assert.equal(spy.log[0].url, T.METADATA_ENDPOINT);
+  assert.equal(spy.log.some((item) => item.url === T.REMOTE_RELEASES_ENDPOINT), false,
+    '没有默认仓库就不读任何列表');
+  controller.dispose();
+});
+
+await test('v0.2.13 Check walks a repo row with one POST and lists stable/prerelease/older/non-installable', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const fake = fakeRepoFace({ metadata: metadataEnvelope({ currentVersion: '0.2.12' }) });
+    const controller = T.createLocalUpdateController(fake.face, {
+      storage: fakeSourceStorage({ initial: null }), now: () => 1,
+    });
+    controller.open();
+    await flush();
+    controller.addSource('https://github.com/Kliog/dsh-model-usage');
+    assert.deepEqual(controller.getState().sources.items, ['kliog/dsh-model-usage']);
+    const before = fake.log.length;
+    await controller.runCheck();
+    assert.equal(fake.log.length - before, 1, '一条仓库来源 = 恰好一笔 POST');
+    const call = fake.log[before];
+    assert.equal(call.url, T.REMOTE_RELEASES_ENDPOINT);
+    assert.equal(call.method, 'POST');
+    assert.deepEqual(JSON.parse(call.body), { repo: 'kliog/dsh-model-usage' },
+      '第一页不带 page 键，也永远不带 URL');
+    const run = controller.getState().run;
+    assert.equal(run.status, 'done');
+    assert.equal(run.listings.length, 1);
+    const listing = run.listings[0];
+    assert.equal(listing.rows.length, 5);
+    // 列表期间零资产下载：这一轮里除了那一笔 releases POST 什么都没有。
+    assert.equal(fake.countOf(T.REMOTE_RELEASE_PREVIEW_ENDPOINT), 0);
+    assert.equal(fake.countOf(T.REMOTE_PREVIEW_ENDPOINT), 0);
+    assert.equal(fake.countOf(T.PREVIEW_ENDPOINT), 0);
+    // 形状：列表里永远没有 spec，也永远没有 URL 串。
+    const dumped = JSON.stringify(listing);
+    assert.equal(dumped.includes('spec'), false, 'listing 状态里绝不出现 spec：' + dumped.slice(0, 120));
+    assert.equal(dumped.includes('http'), false, 'listing 状态里绝不出现任何 URL');
+    // 安装闸：只有 installable && newer && 无 hard 码 的行才算数。
+    assert.equal(T.releaseRowInstallable(listing.rows[0]), true, '稳定可安装行');
+    assert.equal(T.releaseRowInstallable(listing.rows[1]), true, '预览版是软标签，不挡安装');
+    assert.equal(T.releaseRowInstallable(listing.rows[2]), false, '不比当前新 = 不可安装');
+    assert.equal(T.releaseRowInstallable(listing.rows[3]), false, '缺 SHA256SUMS.txt 现在是硬条件');
+    assert.equal(T.releaseRowInstallable(listing.rows[4]), false, 'tag 不是 semver = 不可安装');
+    // 渲染：四类行都在表里，且各自有可断言的标记；不可安装那格没有任何控件。
+    const node = renderDialogOnly(controller).node;
+    const rows = byClass(node, 'dshmu-update-version-row')
+      .filter((row) => row.props['data-dshmu-origin'] === 'repo');
+    assert.equal(rows.length, 5, '非安装行也照样列出来，不是静默消失');
+    const rowsByTag = {};
+    for (const row of rows) rowsByTag[row.props['data-dshmu-release-tag']] = row;
+    assert.equal(rowsByTag['v0.2.13'].props['data-dshmu-release-installable'], 'true');
+    assert.equal(rowsByTag['v0.2.13'].props['data-dshmu-status'], 'newer');
+    assert.equal(rowsByTag['v0.2.13-rc.1'].props['data-dshmu-release-prerelease'], 'true');
+    assert.equal(rowsByTag['v0.2.13-rc.1'].props['data-dshmu-release-installable'], 'true');
+    assert.equal(rowsByTag['v0.2.11'].props['data-dshmu-release-installable'], 'false');
+    assert.equal(rowsByTag['v0.2.11'].props['data-dshmu-status'], 'older');
+    assert.equal(rowsByTag['not-a-version'].props['data-dshmu-release-reasons'], 'tag-name-not-semver,no-tgz-asset');
+    assert.equal(rowsByTag['not-a-version'].props['data-dshmu-status'], 'unknown', '解析不出版本 = unknown');
+    // 不可安装的那些行：这一格里没有 button，只有原因短句。
+    for (const tag of ['v0.2.11', 'v0.2.10-sums-missing', 'not-a-version']) {
+      const actionCell = rowsByTag[tag].children[3];
+      assert.equal(byTag(actionCell, 'button').length, 0, tag + ' 不能有安装控件');
+      assert.ok(byClass(actionCell, 'dshmu-release-blocked').length === 1, tag + ' 要有原因短句');
+      // 文字格才允许换行；按钮那一格仍然是原来的窄列语义（四列布局一字未改）。
+      assert.equal(actionCell.props.className, 'dshmu-update-action dshmu-update-action--text',
+        tag + ' 用的是可换行的文字格');
+      assert.ok(byClass(actionCell, 'dshmu-release-reasons').length === 1, tag + ' 原因单独成行');
+    }
+    const installCell = rowsByTag['v0.2.13'].children[3];
+    assert.equal(installCell.props.className, 'dshmu-update-action', '可安装那一格保持原样');
+    assert.ok(textOf(rowsByTag['v0.2.10-sums-missing']).includes('SHA256SUMS.txt'), '缺旁文件那句要说出来');
+    // 可安装且更新的那一行确实有一个「安装」入口，且它指向 release-preview 通道。
+    const install = byClass(rowsByTag['v0.2.13'].children[3], 'dshmu-update-install')[0];
+    assert.equal(install.props['data-dshmu-install-channel'], 'release-preview');
+    assert.equal(install.props['data-dshmu-install-target'], 'v0.2.13');
+    assert.equal(install.props.disabled, false);
+    // 预览版那一行也有入口，但状态格里带着软标签。
+    const pre = byClass(rowsByTag['v0.2.13-rc.1'].children[3], 'dshmu-update-install')[0];
+    assert.equal(pre.props.disabled, false);
+    assert.ok(byClass(rowsByTag['v0.2.13-rc.1'].children[1], 'dshmu-release-soft').length === 1);
+    // 一次点击 = 一笔请求：串行、不并发、不自动重试。
+    assert.equal(fake.concurrentPeak(), 1, '一次只允许一笔在途');
+    controller.dispose();
+  });
+});
+
+await test('v0.2.13 pagination: next page only on an explicit Load more, bounded, honest when truncated', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const pages = { 1: releasesEnvelope({ repo: 'kliog/dsh-model-usage', page: 1, next: { page: 2 },
+      pagination: 'link-validated', currentVersion: '0.2.12',
+      rows: [releaseRowFixture('v0.2.13', { installable: true, newer: true })] }),
+    2: releasesEnvelope({ repo: 'kliog/dsh-model-usage', page: 2, next: { page: 3 },
+      pagination: 'link-validated', currentVersion: '0.2.12',
+      rows: [releaseRowFixture('v0.2.12', { installable: true, newer: true })] }) };
+    const fake = fakeRepoFace({ releases: (body) => pages[body.page || 1] });
+    const controller = T.createLocalUpdateController(fake.face, { storage: fakeSourceStorage(), now: () => 1 });
+    controller.open();
+    await flush();
+    controller.addSource('kliog/dsh-model-usage');
+    await controller.runCheck();
+    const listing = () => controller.getState().run.listings[0];
+    assert.deepEqual(listing().loadedPages, [1]);
+    assert.equal(listing().next, 2, 'Host 给了可验证的下一页');
+    assert.equal(controller.canLoadMore('kliog/dsh-model-usage'), true);
+    const afterRun = fake.log.length;
+    await flush();
+    await flush();
+    assert.equal(fake.log.length, afterRun, '「加载更多」绝不自动点：等一会儿也没有第二笔');
+    // 界面上有那一个按钮，并且带着整数页码。
+    const node = renderDialogOnly(controller).node;
+    const more = byClass(node, 'dshmu-release-load-more')[0];
+    assert.ok(more, 'Host 给了下一页就必须有那一个按钮：' + JSON.stringify(
+      controller.getState().run.listings.map((l) => [l.repo, l.next, l.rows.length])));
+    assert.equal(more.props['data-dshmu-release-page'], '2');
+    assert.equal(more.props['data-dshmu-release-value'], 'kliog/dsh-model-usage');
+    more.props.onClick();
+    await flush();
+    await flush();
+    assert.equal(fake.log.length, afterRun + 1, '一次点击一笔 POST');
+    assert.deepEqual(JSON.parse(fake.log[afterRun].body), { repo: 'kliog/dsh-model-usage', page: 2 });
+    assert.deepEqual(listing().loadedPages, [1, 2], '两页累加，旧行不清空');
+    assert.equal(listing().rows.length, 2);
+    // 上限那段要说清楚：Host 回显 limits.maxPages，界面报「已读 N / 上限 M」。
+    assert.equal(listing().maxPages, 20);
+    // Host 说 truncated 且没有下一页 → 界面必须说「不完整」，不能假装到底了。
+    const stopped = fakeRepoFace({ metadata: metadataEnvelope({ currentVersion: '0.2.12' }),
+      releases: releasesEnvelope({ repo: 'a/b',
+      page: 1, next: null, truncated: true, pagination: 'link-invalid',
+      rows: [releaseRowFixture('v0.2.13', { installable: true, newer: true })] }) });
+    const stoppedController = T.createLocalUpdateController(stopped.face, { storage: fakeSourceStorage(), now: () => 1 });
+    stoppedController.open();
+    await flush();
+    stoppedController.addSource('a/b');
+    await stoppedController.runCheck();
+    assert.equal(stoppedController.canLoadMore('a/b'), false, '没有可验证的下一页就没有续读');
+    const stoppedNode = renderDialogOnly(stoppedController).node;
+    assert.equal(byClass(stoppedNode, 'dshmu-release-load-more').length, 0);
+    const endLine = byTag(stoppedNode, 'p').find((p) => p.props['data-dshmu-release-end'] !== undefined);
+    assert.equal(endLine.props['data-dshmu-release-end'], 'incomplete');
+    assert.ok(textOf(endLine).includes('不完整'), '必须说这份列表不完整');
+    // 全部列完（link-absent 且没截断）才允许说「已全部列出」。
+    const done = fakeRepoFace({ metadata: metadataEnvelope({ currentVersion: '0.2.12' }),
+      releases: releasesEnvelope({ repo: 'a/b', next: null, pagination: 'link-absent',
+      rows: [releaseRowFixture('v0.2.13', { installable: true, newer: true })] }) });
+    const doneController = T.createLocalUpdateController(done.face, { storage: fakeSourceStorage(), now: () => 1 });
+    doneController.open();
+    await flush();
+    doneController.addSource('a/b');
+    await doneController.runCheck();
+    const doneNode = renderDialogOnly(doneController).node;
+    const doneEnd = byTag(doneNode, 'p').find((p) => p.props['data-dshmu-release-end'] !== undefined);
+    assert.equal(doneEnd.props['data-dshmu-release-end'], 'complete');
+    assert.ok(textOf(doneEnd).includes('全部列出'));
+    stoppedController.dispose();
+    doneController.dispose();
+    controller.dispose();
+  });
+});
+
+await test('v0.2.13 install for an eligible tag = one release-preview POST → native confirm → one RPC', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const remote = fakePluginRemote();
+    const fake = fakeRepoFace({ hostRemote: undefined, metadata: metadataEnvelope({ currentVersion: '0.2.12' }) });
+    const face = fake.face;
+    face.remote = remote.remote;
+    const controller = T.createLocalUpdateController(face, {
+      storage: fakeSourceStorage({ initial: null }), now: () => 1, requestId: () => 'req-repo',
+    });
+    controller.open();
+    await flush();
+    controller.addSource('kliog/dsh-model-usage');
+    await controller.runCheck();
+    const node = renderDialogOnly(controller).node;
+    const row = byClass(node, 'dshmu-update-version-row')
+      .find((item) => item.props['data-dshmu-release-tag'] === 'v0.2.13');
+    const install = byClass(row, 'dshmu-update-install')[0];
+    const before = fake.log.length;
+    install.props.onClick();
+    await flush();
+    await flush();
+    assert.equal(fake.log.length, before + 1, '一次点击恰好一笔 POST');
+    assert.equal(fake.log[before].url, T.REMOTE_RELEASE_PREVIEW_ENDPOINT);
+    assert.deepEqual(JSON.parse(fake.log[before].body),
+      { repo: 'kliog/dsh-model-usage', tag: 'v0.2.13' }, '提交的是 repo + tag 那一对');
+    const state = controller.getState();
+    assert.equal(state.phase, 'confirm');
+    assert.equal(state.subdialog, 'confirm', '确认走的是既有的原生子弹窗');
+    assert.equal(state.preview.origin, 'repo');
+    assert.equal(state.preview.spec, 'file:/home/u/.dsh/model-usage/remote/local-dsh-model-usage-0.2.13-ab.tgz');
+    assert.equal(remote.calls.install.length, 0, '确认之前一次安装 RPC 都没有');
+    // 确认区里显示的是 Host 权威回执（含 repo@tag 身份），不是用户输入原文。
+    const confirm = byClass(renderDialogOnly(controller).node, 'dshmu-update-confirm-dialog')[0];
+    const previewBlock = byClass(confirm, 'dshmu-update-preview')[0];
+    assert.equal(previewBlock.props['data-dshmu-origin'], 'repo');
+    assert.equal(previewBlock.props['data-dshmu-repo-preview'], 'kliog/dsh-model-usage@v0.2.13');
+    assert.ok(textOf(confirm).includes('0.2.13'));
+    byTag(confirm, 'button').find((b) => textOf(b) === '确认更新').props.onClick();
+    await flush();
+    assert.equal(remote.calls.install.length, 1, '只有「确认更新」这一笔才是安装 RPC');
+    assert.equal(remote.calls.install[0].spec, state.preview.spec);
+    assert.deepEqual(remote.calls.install[0].options.expected, { name: '@local/dsh-model-usage', version: '0.2.13' });
+    assert.equal(remote.calls.install[0].options.requestId, 'req-repo');
+    assert.equal(remote.calls.install[0].options.enabled, true);
+    controller.dispose();
+  });
+});
+
+await test('v0.2.13 preview gate: a repo receipt that disagrees never reaches confirm or the RPC', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const remote = fakePluginRemote();
+    const cases = [
+      ['清单版本与 tag 不一致', repoPreviewFixture({ version: '9.9.9' })],
+      ['spec 不是本机暂存件', repoPreviewFixture({ spec: 'https://github.com/a/b/releases/download/v0.2.13/x.tgz' })],
+      ['回显的 tag 不是我提交的那一个', repoPreviewFixture({ source: { kind: 'repo', host: 'github.com', repo: 'kliog/dsh-model-usage', tag: 'v0.2.12', path: '/a/b/c' } })],
+      ['回显的是另一个仓库', repoPreviewFixture({ source: { kind: 'repo', host: 'github.com', repo: 'evil/repo', tag: 'v0.2.13', path: '/evil/repo/x' } })],
+      ['包名不是本包', repoPreviewFixture({ name: '@local/other' })],
+    ];
+    for (const [label, body] of cases) {
+      const fake = fakeRepoFace({ preview: body, hostRemote: undefined,
+        metadata: metadataEnvelope({ currentVersion: '0.2.12' }) });
+      fake.face.remote = remote.remote;
+      const controller = T.createLocalUpdateController(fake.face, { storage: fakeSourceStorage(), now: () => 1 });
+      controller.open();
+      await flush();
+      controller.addSource('kliog/dsh-model-usage');
+      await controller.runCheck();
+      const before = fake.log.length;
+      const ok = await controller.installRelease(controller.getState().run.listings[0].rows[0]);
+      await flush();
+      assert.equal(ok, false, label + '：必须被拒绝');
+      assert.equal(fake.log.length, before + 1, label + '：只发那一笔 POST');
+      const state = controller.getState();
+      assert.equal(state.phase, 'editing', label + '：不进气确认态');
+      assert.equal(state.subdialog, null, label + '：不开确认子弹窗');
+      assert.equal(state.preview, null, label + '：没有任何 spec 进得了安装链路');
+      assert.equal(remote.calls.install.length, 0, label + '：绝不影响已确认的 spec');
+      controller.dispose();
+    }
+  });
+});
+
+await test('v0.2.13 repo failures have their own sentences and cost nothing extra', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const t = T.createTranslator(undefined);
+    // 409 busy 与 503 rate-limited 是两件事，各有自己的短句。
+    const info = T.repoListingFromInfo(T.parseReleasesEnvelope(releasesEnvelope(), 'kliog/dsh-model-usage'));
+    assert.ok(info.rows.length > 0);
+    const busyText = T.releaseFailureText({ code: 'busy' }, t);
+    const rateText = T.releaseFailureText({ code: 'rate-limited', retryAfter: 42 }, t);
+    const rateUnknown = T.releaseFailureText({ code: 'rate-limited', retryAfter: null }, t);
+    assert.equal(busyText, T.DICTS.zh['update.releaseBusy']);
+    assert.ok(rateText.includes('42'), '速率那句只渲染整数秒：' + rateText);
+    assert.ok(!rateText.includes('nope'), 'Host 的 message 原文绝不进界面');
+    assert.notEqual(rateText, rateUnknown);
+    assert.notEqual(busyText, rateText, 'busy 与 rate-limited 不能共用一句');
+    // 形状不合法的列表信封：整份丢掉，绝不半截渲染。
+    for (const broken of [
+      { ...releasesEnvelope(), source: { kind: 'repo', host: 'github.com', repo: 'kliog/dsh-model-usage' } },
+      { ...releasesEnvelope(), releases: 'nope' },
+      { ...releasesEnvelope(), currentVersion: 'x' },
+      { ...releasesEnvelope(), truncated: 'yes' },
+      { ...releasesEnvelope(), source: { kind: 'repo', host: 'api.github.com', repo: 'other/repo' } },
+    ]) {
+      assert.throws(() => T.parseReleasesEnvelope(broken, 'kliog/dsh-model-usage'), /releases-protocol/);
+    }
+    // 单行形状不对：只计数，被丢的原文绝不进 DOM；合法行仍然留下。
+    const mixed = T.parseReleasesEnvelope({
+      ...releasesEnvelope({ repo: 'a/b' }),
+      releases: [releaseRowFixture('v0.2.13', { installable: true, newer: true }),
+        { tag: 'ok-but-no-installable', version: '1.0.0' },
+        { tag: 'bad\u0000tag', installable: false, prerelease: false, draft: false, reasons: [] },
+        { tag: 'v1.0.0', installable: true, prerelease: false, draft: false, reasons: 'nope' }],
+    }, 'a/b');
+    assert.equal(mixed.rows.length, 2, '形状对的行留下');
+    assert.equal(mixed.dropped, 2, '形状不对的行只计数');
+    assert.equal(JSON.stringify(mixed).includes('bad'), false, '被丢的 tag 原文不进状态');
+    // 没有下一页时的 next 只认整数：任何 URL 形态都被丢掉。
+    assert.equal(T.parseReleaseNext({ page: 2 }, 1, 20), 2);
+    assert.equal(T.parseReleaseNext({ page: '2' }, 1, 20), null);
+    assert.equal(T.parseReleaseNext('https://api.github.com/x?page=2', 1, 20), null);
+    assert.equal(T.parseReleaseNext({ page: 21 }, 1, 20), null, '越界页码不当作下一页');
+    assert.equal(T.parseReleaseNext({ url: 'https://x.test/next', page: 2 }, 1, 20), 2, '只取 page 键');
+    // Host 的 limits 被采纳：maxPages 越大，可见续读越早停。
+    const withLimits = T.parseReleasesEnvelope(
+      releasesEnvelope({ repo: 'a/b', maxPages: 3, next: { page: 4 } }), 'a/b');
+    assert.equal(withLimits.maxPages, 3);
+    assert.equal(withLimits.next, null, '超出 Host 声明的上限就没有下一页');
+    assert.equal(withLimits.truncated, false);
+  });
+});
+
+await test('v0.2.13 stale reads: a late listing never lands, and deleting a repo source drops its rows', async () => {
+  await withNavigator(['zh-CN'], async () => {
+    const slow = fakeRepoFace({ delayMs: 10, metadata: metadataEnvelope({ currentVersion: '0.2.12' }) });
+    const controller = T.createLocalUpdateController(slow.face, { storage: fakeSourceStorage(), now: () => 1 });
+    controller.open();
+    await flush();
+    controller.addSource('kliog/dsh-model-usage');
+    const pending = controller.runCheck();
+    // 在途时关掉弹窗：这轮结果迟到也不落地。
+    controller.close();
+    await pending;
+    await flush();
+    assert.equal(controller.getState().run.status, 'idle', '关窗之后这轮检查的结果被丢弃');
+    assert.equal(controller.getState().run.listings.length, 0);
+    // 重新打开并跑完，再删掉那条来源：它的行与失败一起精确消失。
+    controller.open();
+    await flush();
+    await controller.runCheck();
+    assert.equal(controller.getState().run.listings.length, 1);
+    const rowsBefore = controller.getState().run.listings[0].rows.length;
+    assert.ok(rowsBefore > 0);
+    controller.addSource('/tmp/artifacts');
+    assert.equal(controller.getState().run.listings.length, 1, '加一条目录来源不影响已有的列表');
+    controller.removeSource(0);
+    assert.equal(controller.getState().run.listings.length, 0, '删掉那条仓库来源 = 它的多页列表一起消失');
+    const node = renderDialogOnly(controller).node;
+    assert.equal(byClass(node, 'dshmu-update-version-row')
+      .filter((row) => row.props['data-dshmu-origin'] === 'repo').length, 0, '界面上也没有残留');
     controller.dispose();
   });
 });
@@ -6361,7 +7136,9 @@ await test('v0.2.11 dictionary completeness: every t(key) in the shipped source 
     'update.metadataUnavailable', 'update.listFailedDirRequired', 'update.listFailedDirInvalid',
     'update.listFailedDirNotAllowed', 'update.listFailedDirUnavailable', 'update.listFailedDisabled',
     'update.sourceErrorNotFound', 'update.sourceEdit', 'update.sourceEditSave', 'update.sourceEditCancel',
-    'update.sourceEditAria', 'update.suggestTitle', 'update.suggestAdd', 'update.suggestSaved']) {
+    'update.sourceEditAria', 'update.sourceKindRepo', 'update.rowOriginRepo', 'update.runKindRepo',
+    'update.browseTitle', 'update.browseList', 'update.browseChoose', 'update.browseCancel',
+    'update.releaseBusy', 'update.releaseRateUnknown', 'update.reasonSumsMissing']) {
     assert.ok(typeof zh[key] === 'string' && zh[key].trim() !== '', 'zh 缺 ' + key);
     assert.ok(typeof en[key] === 'string' && en[key].trim() !== '', 'en 缺 ' + key);
   }
@@ -6422,7 +7199,7 @@ await test('v0.2.11 public tree: source copy never advertises a .tar.gz as previ
   const zh = T.DICTS.zh;
   const en = T.DICTS.en;
   const localKeys = [
-    'update.sourceHint', 'update.sourcesDesc', 'update.sourceErrorInvalid',
+    'update.sourceHint', 'update.sourceHintRepo', 'update.sourceErrorInvalid',
     'update.previewInvalidAddress', 'update.hint', 'update.pathLabel',
   ];
   for (const key of localKeys) {
@@ -6497,6 +7274,53 @@ await test('v0.2.11 shipped UI copy names no private workspace skill or agent', 
     assert.ok(dict['update.rollbackFlow'].length > 0);
     assert.ok(!/技能|skill/i.test(dict['update.rollbackFlow']), 'rollbackFlow(' + lang + ') 仍指向某个技能');
   }
+});
+
+await test('v0.2.13 copy distinctness: one code two meanings, three "too large", two 502s, honest caps', async () => {
+  const zh = T.DICTS.zh;
+  const en = T.DICTS.en;
+  const t = T.createTranslator(undefined);
+  // §E.1 同一个 code 在列表是标签、在预览是 400 拒绝：两句必须不同。
+  assert.notEqual(zh['update.reasonTagNameNotSemver'], zh['update.releaseTagNameNotComparable']);
+  assert.notEqual(en['update.reasonTagNameNotSemver'], en['update.releaseTagNameNotComparable']);
+  assert.ok(zh['update.releaseTagNameNotComparable'].includes('没有进行预览'), '拒绝那侧要说没做预览');
+  assert.equal(T.RELEASES_ERROR_KEYS['tag-name-not-semver'], 'update.releaseTagNameNotComparable');
+  assert.equal(T.RELEASE_REASON_KEYS['tag-name-not-semver'], 'update.reasonTagNameNotSemver');
+  // §E.2 三种「太大」互不共用。
+  const tooLarge = ['update.releasesFailedTooLarge', 'update.releaseSumsTooLarge', 'update.releaseBodyTooLarge'];
+  assert.equal(new Set(tooLarge.map((k) => zh[k])).size, 3, 'zh 三种太大必须三句');
+  assert.equal(new Set(tooLarge.map((k) => en[k])).size, 3, 'en 同上');
+  assert.equal(T.RELEASES_ERROR_KEYS['releases-too-large'], 'update.releasesFailedTooLarge');
+  assert.equal(T.RELEASES_ERROR_KEYS['sums-too-large'], 'update.releaseSumsTooLarge');
+  assert.equal(T.RELEASES_ERROR_KEYS['too-large'], 'update.releaseBodyTooLarge');
+  // 两种 502：答了但失败 / 根本连不上，再加重定向那条，三句各走各的。
+  const two502 = ['update.releaseUpstreamError', 'update.releaseUnreachable', 'update.releaseUpstreamRedirect'];
+  assert.equal(new Set(two502.map((k) => zh[k])).size, 3);
+  assert.equal(new Set(two502.map((k) => en[k])).size, 3);
+  // busy 与 rate-limited 不共句；速率那句只渲染整数秒，绝不渲染 0 或空倒计时。
+  const busy = T.releaseFailureText({ code: 'busy' }, t);
+  const withSeconds = T.releaseFailureText({ code: 'rate-limited', retryAfter: 30, resetAt: '2026-12-01T16:00:00Z' }, t);
+  const noCountdown = T.releaseFailureText({ code: 'rate-limited', retryAfter: null, resetAt: null }, t);
+  assert.notEqual(busy, withSeconds);
+  assert.notEqual(withSeconds, noCountdown);
+  assert.ok(withSeconds.includes('30'), '倒计时要出现在句子里：' + withSeconds);
+  assert.ok(withSeconds.includes('2026-12-01T16:00:00Z'), 'resetAt 有值时带上恢复时刻');
+  assert.ok(!withSeconds.includes('（配额在  恢复）'), '不留空的插值位');
+  assert.ok(!noCountdown.includes('0 秒') && !noCountdown.includes('{'), '拿不到倒计时就说稍后再试：' + noCountdown);
+  // 速率两条都不得声称「读了全部」，也不得把 message 原文带出来。
+  assert.ok(zh['update.releaseRateLimited'].includes('没有下载任何发行版资产'), '速率那句要说不下载资产');
+  // repo-not-allowed 不能笼统说成「一个请求都没发」：重定向那一跳此前是发生过的。
+  assert.ok(zh['update.releasesFailedRepoNotAllowed'].includes('重定向'), '允许清单那句要分两种情形');
+  assert.ok(en['update.releasesFailedRepoNotAllowed'].includes('mid-chain'), 'en same');
+  // 到头/被截两种「不完整」都不能被说成全部列出。
+  const complete = zh['update.releaseComplete'];
+  for (const key of ['update.releaseCeiling', 'update.releaseNoNext']) {
+    assert.notEqual(zh[key], complete);
+    assert.equal(zh[key].includes('全部列出'), false, key + ' 不得说全部列出');
+    assert.equal(en[key].toLowerCase().includes('every published'), false, key + ' must not claim completeness');
+  }
+  // 上限那句必须报出页码与上界两个数（Host 声明的 limits.maxPages）。
+  assert.match(zh['update.releaseCeiling'], /\{page\}.*\{max\}/, '上限那句带两个数');
 });
 
 /* ---------------- 汇总 ---------------- */

@@ -14,6 +14,11 @@
  * pretend otherwise), the listing behaviour is unchanged, and the remote staging path
  * is untouched. All fixtures are synthetic, inside a temporary directory.
  *
+ * Two 403s live here and must stay distinguishable: the boundary refuses a PATH
+ * (`path-not-allowed`) and the owner fence refuses a CALLER (`forbidden`). Trust is proven the
+ * 0.2.14 way — the route declares `auth: 'required'`, the carrier hands over the admitted
+ * owner Peer, and a caller that is not the owner never reaches the boundary at all.
+ *
  * @module dsh-model-usage/test/host/preview-boundary
  */
 
@@ -28,12 +33,16 @@ import { test } from 'node:test'
 
 import {
   ARTIFACT_ROOT_ENV,
+  LOCAL_UPDATE_LATEST_PATH,
   LOCAL_UPDATE_PACKAGE,
   LOCAL_UPDATE_PREVIEW_PATH,
+  LOCAL_UPDATE_METADATA_PATH,
   LOCAL_UPDATE_VERSIONS_PATH,
   apply,
   classifyPreviewLocation,
 } from '../../src/host/index.js'
+
+import { OWNER_PEER, REFUSALS, RouteFakeCtx, assertFenceRefused, assertRouteDeclaredProtected, peerOf } from './route-harness.js'
 
 const CURRENT_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version
 const [maj, min, pat] = CURRENT_VERSION.split('.').map(Number)
@@ -44,27 +53,24 @@ const ARCHIVE_NAME = (version) => `local-dsh-model-usage-${version}.tgz`
 // Route-level harness
 // ---------------------------------------------------------------------------
 
-class FakeCtx {
-  constructor() {
-    this.routes = []
-    this.effects = []
-    this.logger = { warn: () => {} }
-    this.connection = { requestRejection: () => undefined }
-    this.webServer = { register: (route) => { this.routes.push(route); return () => {} } }
-    this.pluginManager = new Proxy({}, { get() { throw new Error('preview must never touch pluginManager') } })
+// The shared 0.2.14 carrier adapter: a Peer in, no authentication service for the route to
+// consult, and the installer kept as a tripwire. FakeRes stays local because the 405
+// assertions read lowercased header names.
+const FakeCtx = class extends RouteFakeCtx {
+  constructor(options = {}) {
+    super({ tripwires: { pluginManager: 'preview must never touch pluginManager' }, ...options })
   }
-
-  on() { return () => {} }
-
-  effect(factory, label) { this.effects.push({ label, disposer: factory() }); return () => {} }
 }
 
 class FakeRes {
-  constructor() { this.statusCode = 200; this.headers = new Map(); this.body = undefined }
+  constructor() { this.statusCode = 200; this.headers = new Map(); this.body = undefined; this.ended = false }
 
   setHeader(name, value) { this.headers.set(String(name).toLowerCase(), value) }
 
-  end(payload) { this.body = payload }
+  end(payload) {
+    this.body = payload
+    this.ended = true
+  }
 }
 
 class FakeReq {
@@ -114,11 +120,11 @@ function archiveBytes(manifestOverrides = {}) {
 }
 
 /** One activated host whose allowed root is `root`; restores the env afterwards. */
-async function hostWithRoot(root, config = {}) {
+async function hostWithRoot(root, config = {}, { peer = OWNER_PEER } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-model-usage-boundary-data-'))
   const previous = process.env[ARTIFACT_ROOT_ENV]
   process.env[ARTIFACT_ROOT_ENV] = root
-  const ctx = new FakeCtx()
+  const ctx = new FakeCtx({ peer })
   await apply(ctx, { dataDir, ...config })
   const restore = async () => {
     if (previous === undefined) delete process.env[ARTIFACT_ROOT_ENV]
@@ -132,7 +138,7 @@ async function hostWithRoot(root, config = {}) {
 async function post(ctx, path) {
   const req = new FakeReq({ body: { path } })
   const res = new FakeRes()
-  await routeFor(ctx, LOCAL_UPDATE_PREVIEW_PATH).handler(req, res)
+  await ctx.dispatch(LOCAL_UPDATE_PREVIEW_PATH, req, res)
   return res
 }
 
@@ -361,7 +367,7 @@ test('a listed archive previews exactly as before: listing and preview agree', a
     const path = await stage(root, `v${NEXT_VERSION}`, ARCHIVE_NAME(NEXT_VERSION))
     const req = new FakeReq({ method: 'GET', url: `${LOCAL_UPDATE_VERSIONS_PATH}?dir=${encodeURIComponent(root)}` })
     const res = new FakeRes()
-    await routeFor(ctx, LOCAL_UPDATE_VERSIONS_PATH).handler(req, res)
+    await ctx.dispatch(LOCAL_UPDATE_VERSIONS_PATH, req, res)
     assert.equal(res.statusCode, 200, String(res.body))
     const listed = json(res)
     assert.equal(listed.versions.some(entry => entry.path === path), true, 'the listing must offer that path')
@@ -379,14 +385,54 @@ test('the retired route and the other routes are untouched by the boundary', asy
     const { ctx, restore } = await hostWithRoot(root)
     const retired = new FakeReq({ method: 'GET', url: '/api/dsh-model-usage/local-update/latest' })
     const retiredRes = new FakeRes()
-    await routeFor(ctx, '/api/dsh-model-usage/local-update/latest').handler(retired, retiredRes)
+    await ctx.dispatch(LOCAL_UPDATE_LATEST_PATH, retired, retiredRes)
     assert.equal(retiredRes.statusCode, 410)
     const badMethod = new FakeReq({ method: 'GET', body: { path: join(root, ARCHIVE_NAME(NEXT_VERSION)) } })
     const methodRes = new FakeRes()
-    await routeFor(ctx, LOCAL_UPDATE_PREVIEW_PATH).handler(badMethod, methodRes)
+    await ctx.dispatch(LOCAL_UPDATE_PREVIEW_PATH, badMethod, methodRes)
     assert.equal(methodRes.statusCode, 405)
     assert.equal(methodRes.headers.get('allow'), 'POST')
     await restore()
+    // A stranger of the same host gets neither 405 nor 403 `path-not-allowed` nor 410: only
+    // the fence, and never a word about the root.
+    const stranger = new FakeCtx({ peer: peerOf('remote') })
+    const strangerData = await mkdtemp(join(tmpdir(), 'dshmu-boundary-stranger-'))
+    await apply(stranger, { dataDir: strangerData })
+    const strangerRes = await post(stranger, join(root, ARCHIVE_NAME(NEXT_VERSION)))
+    assertFenceRefused(strangerRes, 'remote principal: preview')
+    assert.equal(String(strangerRes.body).includes(root), false, 'the fence echoes no host path')
+    for (const route of stranger.routes) assertRouteDeclaredProtected(route)
+    for (const effect of stranger.effects) effect.disposer?.()
+    await rm(strangerData, { recursive: true, force: true })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('every local route refuses a non-owner before it touches the boundary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dshmu-boundary-'))
+  try {
+    await stage(root, `v${NEXT_VERSION}`, ARCHIVE_NAME(NEXT_VERSION))
+    const archive = join(root, ARCHIVE_NAME(NEXT_VERSION))
+    for (const { label, peer } of REFUSALS) {
+      const { ctx, restore } = await hostWithRoot(root, {}, { peer })
+      const probes = [
+        { path: LOCAL_UPDATE_PREVIEW_PATH, req: new FakeReq({ body: { path: archive } }) },
+        { path: LOCAL_UPDATE_VERSIONS_PATH, req: new FakeReq({ method: 'GET', url: `${LOCAL_UPDATE_VERSIONS_PATH}?dir=${encodeURIComponent(root)}` }) },
+        { path: LOCAL_UPDATE_METADATA_PATH, req: new FakeReq({ method: 'GET', url: LOCAL_UPDATE_METADATA_PATH }) },
+        { path: LOCAL_UPDATE_LATEST_PATH, req: new FakeReq({ method: 'GET', url: LOCAL_UPDATE_LATEST_PATH }) },
+      ]
+      for (const probe of probes) {
+        const res = new FakeRes()
+        await ctx.dispatch(probe.path, probe.req, res)
+        assertFenceRefused(res, `${label}: ${probe.path}`)
+        // Not a boundary answer, and not a directory answer either: a refusal that named the
+        // root, or listed anything, would turn the fence into a probing tool.
+        assert.equal(String(res.body).includes(root), false, `${label}: ${probe.path} leaks the root`)
+        assert.equal(String(res.body).includes(NEXT_VERSION), false, `${label}: ${probe.path} leaks a version`)
+      }
+      await restore()
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

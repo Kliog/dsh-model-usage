@@ -44,10 +44,11 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { DSH_INSTALL_DEFAULT, DSH_TARGET_VERSION, OFFLINE_PROFILE_NAME } from './compat-baseline.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const KEEP = process.argv.includes('--keep')
-const DSH_INSTALL = process.env.DSH_INSTALL_DIR ?? '/usr/lib/node_modules/@deepseek-ai/dsh'
+const DSH_INSTALL = process.env.DSH_INSTALL_DIR ?? DSH_INSTALL_DEFAULT
 const REQUIRE_DSH = process.argv.includes('--require-dsh')
 // The DSH-runtime half of this probe is OPTIONAL: it needs a `dsh` CLI on PATH and a
 // readable DSH installation. With neither, those sections report SKIPPED — never a pass
@@ -65,8 +66,26 @@ const TMP = join(CHECK_ROOT, 'tmp')
 const META_ROOT = join(CHECK_ROOT, 'meta-probe')
 const META_PACKAGE = join(META_ROOT, 'node_modules', '@local', 'dsh-model-usage')
 const ISOLATION_ROOT = resolve(ROOT, '.cache', 'assembly')
-const PROFILE = 'dshmu-offline-probe'
+const PROFILE = OFFLINE_PROFILE_NAME
 const PROFILE_DIR = join(HOME, 'profiles', PROFILE)
+
+// Hard isolation guards, before anything spawns the real CLI.
+//  1. The operator's environment exports DSH_HOME (and often DSH_PROFILE=web). Every child here
+//     gets a redirected DSH_HOME; this refuses to run at all if the redirect would land on the
+//     real one, so a typo cannot compose a probe profile into the live web profile.
+//  2. The probe only means what the release claims if it runs against the pinned runtime. A
+//     different `dsh --version` here is a refusal, not a pass: engines.dsh is an exact pin.
+if (resolve(HOME) === resolve(process.env.DSH_HOME ?? '') || resolve(CHECK_ROOT) === resolve(process.env.DSH_HOME ?? '')) {
+  console.error('[offline-check] refusing to run: the isolated DSH_HOME resolves to the operator\'s real DSH_HOME')
+  process.exit(1)
+}
+if (dshVersionProbe.status === 0) {
+  const reported = (dshVersionProbe.stdout ?? '').trim()
+  if (reported !== DSH_TARGET_VERSION) {
+    console.error(`[offline-check] refusing to report: the installed dsh is ${reported}, this release pins ${DSH_TARGET_VERSION}`)
+    process.exit(1)
+  }
+}
 
 const failures = []
 const fail = (message) => { failures.push(message) }

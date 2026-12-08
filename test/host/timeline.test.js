@@ -16,6 +16,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { OWNER_PEER, REFUSALS, RouteFakeCtx, assertFenceRefused } from './route-harness.js'
+
 import {
   SUMMARY_PATH,
   TIMELINE_PAGE_SIZE,
@@ -56,37 +58,8 @@ function valueOf(point, provider, model) {
   return point.values.find((value) => value.provider === provider && value.model === model)
 }
 
-/** Minimal fake of the Cordis context surface the plugin touches. */
-class FakeCtx {
-  constructor({ rejection = undefined } = {}) {
-    this.events = []
-    this.effects = []
-    this.routes = []
-    this.warnings = []
-    this.rejection = rejection
-    this.logger = { warn: (message) => this.warnings.push(message) }
-    this.connection = { requestRejection: () => this.rejection }
-    this.webServer = {
-      register: (route) => {
-        this.routes.push(route)
-        return () => {
-          const index = this.routes.indexOf(route)
-          if (index >= 0) this.routes.splice(index, 1)
-        }
-      },
-    }
-  }
-
-  on(event, listener, options) {
-    this.events.push({ event, listener, options })
-    return () => {}
-  }
-
-  effect(factory, label) {
-    this.effects.push({ factory, label, disposer: factory() })
-    return () => {}
-  }
-}
+/** The shared 0.2.14 carrier adapter: a Peer in, no authentication service to consult. */
+const FakeCtx = RouteFakeCtx
 
 /** Minimal fake of node:http ServerResponse. */
 class FakeRes {
@@ -108,7 +81,7 @@ class FakeRes {
 }
 
 /** Activate the plugin over a temporary data directory, optionally seeded. */
-async function activated({ rejection, state, lines } = {}) {
+async function activated({ peer = OWNER_PEER, state, lines } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-model-usage-v02-timeline-'))
   if (state !== undefined) {
     await writeFile(join(dataDir, 'state.json'), `${JSON.stringify({ v: 1, ...state })}\n`)
@@ -116,7 +89,7 @@ async function activated({ rejection, state, lines } = {}) {
   if (lines !== undefined) {
     await writeFile(join(dataDir, 'usage.jsonl'), `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
   }
-  const ctx = new FakeCtx({ rejection })
+  const ctx = new FakeCtx({ peer })
   await apply(ctx, { dataDir })
   return { ctx, dataDir, route: ctx.routes[0] }
 }
@@ -126,10 +99,10 @@ function summaryUrl(params) {
   return `${SUMMARY_PATH}?${new URLSearchParams(params)}`
 }
 
-/** Invoke one route handler and return the fake response. */
-async function request(route, params) {
+/** Invoke one route handler as the admitted owner (or as `peer`) and answer it. */
+async function request(route, params, peer = OWNER_PEER) {
   const res = new FakeRes()
-  await route.handler({ method: 'GET', url: summaryUrl(params), headers: {} }, res)
+  await route.handler({ method: 'GET', url: summaryUrl(params), headers: {} }, res, peer)
   return res
 }
 
@@ -420,20 +393,26 @@ test('route: unknown chart and illegal page answer 400; oversized page clamps', 
   }
 })
 
-test('route: authentication runs before chart handling', async () => {
-  const { route, dataDir } = await activated({ rejection: 403 })
-  try {
-    const res = await request(route, {
-      period: 'total',
-      tz: 'Asia/Shanghai',
-      chart: '1',
-      page: '0',
-    })
-    assert.equal(res.statusCode, 403)
-    assert.equal(res.ended, true)
-    assert.equal(res.body, undefined)
-  } finally {
-    await rm(dataDir, { recursive: true, force: true })
+test('route: the owner fence runs before any chart handling', async () => {
+  // `page=0` is illegal and `chart=1` builds a timeline; a caller that is not the admitted
+  // owner sees neither the 400 nor the chart, only the fence. The old empty-body refusal is
+  // gone: on 0.2.3-alpha.3 the plugin's own refusal is this fixed 403 JSON document, while
+  // 401/503 are answered by the carrier before this handler is ever dispatched.
+    for (const { label, peer } of REFUSALS) {
+      const { ctx, route, dataDir } = await activated({ peer })
+      try {
+        // Through the carrier adapter: `page=0` is a 400 for the owner, and NO_PEER must not
+        // inherit a defaulted owner Peer on the way to the handler.
+        const res = new FakeRes()
+        await ctx.dispatch(SUMMARY_PATH, {
+          method: 'GET',
+          url: summaryUrl({ period: 'total', tz: 'Asia/Shanghai', chart: '1', page: '0' }),
+          headers: {},
+        }, res)
+        assertFenceRefused(res, `${label}: chart=1&page=0`)
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
   }
 })
 

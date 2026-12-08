@@ -1,6 +1,88 @@
 /**
  * dsh-model-usage — browser half (Client module), v0.2.11.
  *
+ * 0.2.16 总量线**降级为普通的一条线**（只动趋势图里总量序列的取色、尺寸、线宽与图例字重；
+ * Host 契约/请求通道/表格/小计算法/分页/图例口径/交互与碰撞裁决一律不变）：
+ * - **不再有专属颜色**：0.2.13~0.2.15 那支走 `--dsw-alias-label-primary`、压过 12 色板的
+ *   主题中性色 `TOTAL_COLOR` 删除。总量序列和普通序列一样从 `SERIES_COLORS` 取色，入口是
+ *   `totalSeriesColor(usedColors)`：起点为 `TOTAL_SERIES_KEY` 自己的稳定哈希，再逐色让位，
+ *   挑第一个**本页模型序列没用过**的色；12 色全占满就退回稳定起点。候选只看 `model.series`、
+ *   完全不读 `hidden` ⇒ 勾选/取消任何图例都不会换色，也不会因「重色那条被隐藏」而临时变色。
+ *   折线、节点、光环、图例色块共用这一个色。
+ * - **不再有专属形状与尺寸**：总量点是**实心** `r = POINT_RADIUS` 的普通点，`fill = 序列色`，
+ *   不带任何总量描边；空心环（`fill:none` + 半径 4.5 + 1.5 描边）整条删除。
+ *   `TOTAL_POINT_RADIUS` 作为**别名与契约出口**保留（`UI_CONTRACT.radius.total` 与集成用例读它），
+ *   值恒等于 `POINT_RADIUS`：将来谁再特化，先被这条相等性断言抓住。
+ * - **不再有专属线宽与字重**：`.dshmu-total-line` 只剩 `pointer-events:none`（命中照旧走点自己的
+ *   热区，线从来不是命中目标），线宽/端点/拐角全部继承 `.dshmu-series-line`；描边写法也从
+ *   inline `style.stroke` 改回和普通线**同一个写法**（`stroke` 属性）。
+ *   `.dshmu-legend-total .dshmu-legend-label{font-weight:600}` 删除，总量图例项与普通项同字重同填色。
+ * - **身份与钩子一个不少**：`data-dshmu-total`、`dshmu-total-node/-point/-halo/-hit`、
+ *   `TOTAL_SERIES_KEY`、`UI_CONTRACT.totalPoint`、`radius.total` 全部保留，只是从「样式差异」
+ *   退化为「身份标记 + 选择器」；hover / focus / pin / Enter / Space / Esc、真实 0 与无上报空桶的
+ *   分界（`totalBucketIsNode`）、整桶未知断开、`nearestPointAt` 等距先普通点、纵轴容纳总量线，
+ *   逐条照旧。唯一被接受的可见副作用：同点精确重叠时，后追加的总量实心点会盖住模型点
+ *   （0.2.15 靠空心环避免的那件事）—— 命中、Tab 顺序、tooltip 仍各自独立，普通点不会被吞掉。
+ *
+ * 0.2.15 总量节点与模型点同权（只动趋势图的建模出口与绘制，Host 契约/请求通道/表格/
+ * 小计算法/分页/图例口径一律不变）：
+ * - **总量线上色点**：0.2.13 那句「这条线没有圆点、没有热区、没有 tooltip」到此为止。
+ *   总量序列的每一个**有值且有上报**的桶（`model.total.values[i]` 是有限数字，含报了 0
+ *   的真实 0）都渲染
+ *   一个与模型点结构完全相同的节点：同一个 `dshmu-point-node` + 光环 + 可见点 + r=11
+ *   透明热区，同一个 `role=button` / `tabIndex=0` / `aria-pressed`，同一套 hover /
+ *   focus / click 固定 / Enter / Space / Esc 取消，同一份「名称 · 时间 · 三位分组精确值
+ *   tokens」文案骨架（`pointTooltipLabelText`）。单桶页那一个已知值照样画点。
+ * - **只多一个身份标记，不少任何交互**：`data-dshmu-total="true"` 与
+ *   `dshmu-total-point` 用来把它和模型点区分开；样式上的区别只是**形状**——总量点是
+ *   空心环（半径 4.5、`fill:none`、描边走 `TOTAL_COLOR`），模型点是实心小圆，
+ *   两者恰好同点时模型点从环心里透出来，谁也吞不掉谁。**这整套形状/尺寸/描边特化已在
+ *   0.2.16 取消**（见文件顶部）：类名与 `data-*` 身份原样保留，形状回到与模型点完全相同的
+ *   实心 `r = POINT_RADIUS`。
+ * - **重叠裁决仍然偏向普通点**：总量点排在命中列表最后，且 `nearestPointAt` 显式规定
+ *   等距时取非总量目标 ⇒ 指针落在一个模型点上时永远先选中那个模型；总量点离得近才选
+ *   总量。键盘与 tooltip 两条通道都能各自选中总量点。
+ * - **不新增任何「补出来的 0」**：`model.total.values` 只有 number 与 null 两态，没有
+ *   undefined，所以总量序列根本不产生 synthetic 顶点；渲染仍走同一个
+ *   `splitSeriesValues` 并跳过 `synthetic === true`，将来口径变了也不会把跨度补零画成点。
+ *   整桶全未知（null）照旧断开、不画点、不进热区、不进 Tab 顺序。
+ * - **真实 0 是节点，无请求的补零不是**：`buildTotalSeries` 多带一个 `reported[]`
+ *   （该桶至少有一条模型上报）。`totalBucketIsNode` = 「数值已知」且「reported 为真」：
+ *   报了 0 的桶 ⇒ 真实 0，节点照旧可点可聚焦；一条上报都没有的空桶 ⇒ 数值仍是 0、
+ *   总量线照旧贴着 0 走过去（0.2.13 口径一字不改），但**不**画点、**不**进热区、
+ *   **不**进 tooltip、**不**进 Tab 顺序，免得把「这一小时没人请求」读成「这里有个可查的用量」。
+ * - **部分未知的总量点带自己的提示**：`chart.totalPointPartial` 追加在 tooltip 与
+ *   aria-label 末尾（`data-dshmu-total-partial="true"`），说明这个数只是下界。
+ * - **清理口径不变**：翻页、图例开关（含总量自己那条）、换 timeline 对象都照旧丢弃
+ *   hover/focus/pin；总量图例关掉之后它的点既不可命中也不可聚焦，幽灵提示活不过一次渲染。
+ *   总量数值依旧与图例隐藏无关，空态与 `chart.modelsHidden` 提示一字不改。
+ *
+ * 0.2.13 趋势图：确认 0 走线 + 独立总量线（只动图表建模/绘制与 chart.* 词典，
+ * Host 契约、请求通道、表格、小计算法、分页一律不变）：
+ * - **缺席不再断线**：同一个 provider×model，在两个已知数值点之间夹着的桶只要
+ *   「已被观测但没有这个序列的上报」（`values` 里该下标是 undefined），折线就按 0
+ *   走过去（`splitSeriesValues` 产出 `synthetic: true` 的顶点）。这正是「那几个小时
+ *   确实没有请求」的事实，而不是外推。
+ * - **不外推、不越页**：首个已知点之前、末个已知点之后的缺席不补 0；启用前／未来／
+ *   另一页的桶根本不在 `timeline.points` 里，所以既不会被画也不会被连接。
+ * - **显式 null 仍然断开**：`totalTokens === null`（有请求、Token 未知）依旧把序列切成
+ *   两段，绝不跨越 null 补 0，也不产生圆点／热区／tooltip。
+ * - **零新增可聚焦元素**：补出来的 0 只是折线顶点，不生成 `<circle>`、不进入
+ *   `collectPointHitTargets`、不进 tooltip 与小计 ⇒ Tab 顺序、热区数量、
+ *   `chart.aria` 的节点数与改动前逐字一致。
+ * - **总量线**（`model.total`）：逐桶把所有 provider×model 已上报的 Token 求和。
+ *   · 不受图例隐藏影响（建模只看 timeline，`hidden` 完全不参与），隐藏任意模型、
+ *     甚至隐藏全部模型，它的形状与数值都不变；
+ *   · 只加已知值；桶里混有未知上报 ⇒ 数值是「已知下界」，图例下方一条
+ *     `chart.totalPartial` 明说这些桶不完整（`data-dshmu-total-partial`）；
+ *   · 整桶全未知 ⇒ null ⇒ 该处断开，绝不画成 0；桶被观测但一条上报都没有 ⇒ 0；
+ *   · 独立图例开关（`data-dshmu-total="true"`）与独立无障碍名；颜色**不**再独立——
+ *     0.2.13~0.2.15 用主题中性色 `TOTAL_COLOR` 压过 12 色板，0.2.16 起和普通序列一样从
+ *     `SERIES_COLORS` 取色（见文件顶部）；0.2.13 当时**不**画圆点、**不**进热区，
+ *     0.2.15 起总量点与模型点同权（见本段开头）；
+ *   · 纵轴 `model.y` 现在同时容纳总线（否则上线即被裁到画布外），且与 `hidden`
+ *     无关 ⇒ 勾选/取消图例不会让轴跳动；表格合计与分页不受影响。
+ *
  * 0.2.11 唯一「检查」+ 全显式来源（只动更新弹窗、它的子弹窗与页眉提示；统计页/图表/表格照旧）：
  * - **一个页脚、一个「检查」**。页脚右侧只剩相邻的两个按钮：「更新来源与自定义路径」+「检查」
  *   （[data-dshmu-update-action="sources"] / [data-dshmu-update-action="check"]）。
@@ -147,6 +229,8 @@
  *                points:[{ start: ISO, values:[{ provider, model, totalTokens, requests, unknownRequests }] }] }。
  *   chart=1 默认开启；page 省略表示最新页，只有回看旧页时才显式传 page。
  * - 页面：四档周期都在表格上方显示折线趋势；每 provider×model 一条线；图例只影响图。
+ *   0.2.13 起同一张图上再叠一条「总量（本页逐桶）」线：逐桶汇总所有模型已上报的
+ *   Token，不受图例隐藏影响，也不进表格合计/分页的口径。
  *   每页最多 24 个时间节点；1 点居中、2 点两端、3 点左中右、更多均匀重排。
  * - 数值：图纵轴/图小计/表格 Token 值使用十进制 K/M/B/T、最多 2 位小数并裁尾零；
  *   title/aria/图表 tooltip 保留精确整数并按三位逗号分组（formatExactGrouped）；
@@ -270,6 +354,53 @@ const UPDATE_HINT_ID = 'dshmu-local-update-hint';
 const REMOTE_PREVIEW_ENDPOINT = '/api/dsh-model-usage/remote-update/preview';
 /** 0.2.9：远程预检的请求体字段名。本机预览用的是 path，两者永不互换。 */
 const REMOTE_PREVIEW_FIELD = 'url';
+/**
+ * 0.2.13：GitHub Releases 来源的两条同源路由（宿主 lane repo213-host 注册，
+ * 口径见 workspace 根 contract-213-releases.md §1/§4/§5/§7）。
+ * 触发点只有两个，都在用户手上：显式「检查」/显式「加载更多」→ …/releases；
+ * 某个可安装 tag 上的「安装」→ …/release-preview。
+ * 两条都只有 POST：没有 GET 形态、没有页面加载调用、没有轮询、没有自动重试，
+ * 列表期间 Host 也绝不下载任何资产（contract §5：listing 里永远没有 spec）。
+ */
+const REMOTE_RELEASES_ENDPOINT = '/api/dsh-model-usage/remote-update/releases';
+const REMOTE_RELEASE_PREVIEW_ENDPOINT = '/api/dsh-model-usage/remote-update/release-preview';
+/** 0.2.13：列表/预览的请求体键集合，逐字与 Host 一致，不多不少。 */
+const REMOTE_RELEASES_REPO_FIELD = 'repo';
+const REMOTE_RELEASES_PAGE_FIELD = 'page';
+const REMOTE_RELEASE_PREVIEW_TAG_FIELD = 'tag';
+/** 0.2.13：仓库 slug 语法（contract §2 一字不差），规范形态一律小写。 */
+const GITHUB_REPO_SLUG_RE = /^[a-z0-9._-]{1,100}\/[a-z0-9._-]{1,100}$/;
+/** 0.2.13：规范仓库地址 —— 仅此一种 URL 形态算「仓库」：没有多余路径、query、fragment、凭据、端口。 */
+const GITHUB_REPO_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})(?:\.git)?$/i;
+/** 0.2.13：裸 github.com/owner/repo（www. 与 .git 尾巴、结尾斜杠都可以有）指的是同一个仓库。 */
+const GITHUB_REPO_BARE_RE = /^(?:www\.)?github\.com\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})(?:\.git)?\/?$/i;
+/** 0.2.13：一段仓库名的形状；裸 owner/repo 只有在「不像主机名、不像归档」时才算仓库。 */
+const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
+/** 0.2.13：release tag 语法（contract §2）：无空白无控制符，且必须是 v<严格 semver> 或 <严格 semver>。 */
+const RELEASE_TAG_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const RELEASE_TAG_VERSION_RE = /^v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
+/** 0.2.13：Host 若没有回显 `limits.maxPages`，按客户端硬上限对待（宿主 lane 已把上限定为 20）。 */
+const RELEASE_PAGE_HARD_MAX = 20;
+/** 0.2.13：一条仓库来源最多渲染的行数（与 Host 的 perPage=100 同阶；超出只计数并说明）。 */
+const RELEASE_ROWS_PER_SOURCE_MAX = 100;
+/** 0.2.13：一行最多采纳的 reason 短码数；再多只计数，绝不把长文挤进表格。 */
+const RELEASE_REASONS_MAX = 8;
+/** 0.2.13：列表里 pagination 四种取值；其它一律折成 'link-invalid'（更保守的那一侧）。 */
+const RELEASE_PAGINATION_SET: Record<string, boolean> = {
+  'link-validated': true,
+  'link-invalid': true,
+  'link-absent': true,
+  'not-requested': true,
+};
+/** 0.2.13：预览回执里 digest.basis 的取值。校验和旁文件（SHA256SUMS.txt）是安装的必备前提，
+ * 所以 Host 只会回答 'sums+api' 或 'sums'；'api' 单独出现按不合法丢弃（宿主 lane 已冻结这一点）。 */
+const RELEASE_DIGEST_BASIS_SET: Record<string, boolean> = {
+  'sums+api': true, 'sums': true,
+};
+/** 0.2.13：资产展示名的形状（Host 已消毒；这里只做二次消毒，不是白名单业务判定）。 */
+const RELEASE_ASSET_NAME_RE = /^[A-Za-z0-9._@+-]{1,200}$/;
+/** 0.2.13：仓库 slug 的原始输入上限。 */
+const RELEASE_REPO_MAX_LENGTH = 512;
 /** 0.2.9：宿主机路径的既有上限（与 isHostAbsolutePath 同口径）。 */
 const UPDATE_PATH_MAX_LENGTH = 4096;
 /** 0.2.9：Host 对远程 URL 的硬上限；超长一律不提交，不做半截请求。 */
@@ -331,9 +462,13 @@ const SOURCE_MAX_ITEMS = 20;
 const SOURCE_CHECK_MAX_CANDIDATES = 20;
 /** 0.2.10：一次检查最多逐条列出的失败短句数；超出只汇总计数。 */
 const SOURCE_CHECK_MAX_FAILURES = 20;
-/** 0.2.10：来源管理子弹窗标题/说明的稳定 id（aria-labelledby / aria-describedby）。 */
+/** 0.2.10：来源管理子弹窗标题的稳定 id（aria-labelledby）。 */
 const SOURCE_MANAGER_TITLE_ID = 'dshmu-source-manager-title';
-const SOURCE_MANAGER_DESC_ID = 'dshmu-source-manager-desc';
+// 0.2.13：来源管理顶部那段说明整块删除，SOURCE_MANAGER_DESC_ID 随之删除
+// （与 0.2.11 删掉主弹窗 UPDATE_DESC_ID 同一处理：不留悬空的 aria-describedby）。
+/** 0.2.13：「本地浏览」那一层的标题/说明 id（这一层自己留了一句短说明，所以有 desc）。 */
+const SOURCE_BROWSE_TITLE_ID = 'dshmu-source-browse-title';
+const SOURCE_BROWSE_DESC_ID = 'dshmu-source-browse-desc';
 /** 0.2.10：来源管理里那个紧凑新增输入框的稳定 id。 */
 const SOURCE_INPUT_ID = 'dshmu-source-input';
 /** 0.2.10：确认/回滚子弹窗的标题与说明 id。 */
@@ -370,12 +505,24 @@ const CHART = {
 const POINT_RADIUS = 3;
 const POINT_HALO_RADIUS = 7;
 const POINT_HIT_RADIUS = 11;
+/**
+ * 0.2.16：总量点不再有自己的尺寸档位 —— 它就是普通点。可见半径恒等于 `POINT_RADIUS`，
+ * 光环与热区也照旧共用 `POINT_HALO_RADIUS` / `POINT_HIT_RADIUS`，三档尺寸全页只有一套。
+ * 保留这个名字纯粹是为了当**别名与契约出口**（`UI_CONTRACT.radius.total`、集成用例都读它），
+ * 让「总量 = 普通」这条口径有地方落断言：任何一次重新特化都会先使它不等于 `POINT_RADIUS`。
+ */
+const TOTAL_POINT_RADIUS = POINT_RADIUS;
 /** tooltip 的稳定 id/类名，测试与 aria-describedby 共用。 */
 const TOOLTIP_ID = 'dshmu-chart-tooltip';
 /** 交互契约集中导出，测试可引用字符串而不是复制易漂移的字面量。 */
 const UI_CONTRACT = {
   point: '.dshmu-point-node',
   visiblePoint: '.dshmu-point',
+  /**
+   * 0.2.15 引入、0.2.16 起只剩身份：总量点复用上面两条的**全部**样式，这个类名背后不再挂
+   * 任何一条视觉规则，纯粹给「只挑总量点」的选择器与用例使用（同一套交互，不是一个新流程）。
+   */
+  totalPoint: '.dshmu-total-point',
   halo: '.dshmu-point-halo',
   hit: '.dshmu-hit',
   tooltip: '.dshmu-chart-tooltip',
@@ -385,7 +532,8 @@ const UI_CONTRACT = {
     'data-dshmu-point', 'data-dshmu-point-index', 'data-dshmu-series',
     'data-dshmu-x', 'data-dshmu-y', 'data-dshmu-value', 'data-dshmu-value-exact',
   ],
-  radius: { visible: POINT_RADIUS, halo: POINT_HALO_RADIUS, hit: POINT_HIT_RADIUS },
+  /** 0.2.16：`total` 与 `visible` 是同一个数（3）——总量点没有第四档尺寸。 */
+  radius: { visible: POINT_RADIUS, halo: POINT_HALO_RADIUS, hit: POINT_HIT_RADIUS, total: TOTAL_POINT_RADIUS },
   tooltipSuffix: ' tokens',
 };
 /** 自动刷新检查的上下限（毫秒）。 */
@@ -547,10 +695,33 @@ interface LocalUpdatePreview {
   /** 0.2.9：远程来源的展示摘要（Host 已消毒）；本机预览没有这两项。 */
   source?: RemotePreviewSource;
   archive?: RemotePreviewArchive;
+  /** 0.2.13：仓库通道独有 —— 我提交的那一对 repo/tag 的回显（客户端逐字比对后才用）。 */
+  repoSource?: RepoPreviewSource;
+  /** 0.2.13：仓库通道独有的校验和对账摘要（Host 已把资产与本包清单都算过一遍）。 */
+  digest?: RepoPreviewDigest;
 }
 
-/** 0.2.11：一条已确认安装目标的来源通道（Host 预览回执只会是这两者之一）。 */
-type LocalUpdateOrigin = 'archive' | 'remote';
+/** 0.2.13：一条已确认安装目标的来源通道（Host 预览回执只会是这三者之一）。 */
+type LocalUpdateOrigin = 'archive' | 'remote' | 'repo';
+
+/**
+ * 0.2.13：仓库预览回执里的来源（contract §7 + 宿主 lane 冻结口径）：
+ * `path` 是真正取到那笔资产的最终一跳路径，永不含 query；repo/tag 必须等于我提交的那一对。
+ */
+interface RepoPreviewSource {
+  host: string;
+  repo: string;
+  tag: string;
+  path: string;
+}
+
+/** 0.2.13：仓库预览回执里的校验和对账摘要；basis 只会是 'sums+api' 或 'sums'。 */
+interface RepoPreviewDigest {
+  computed: string;
+  api: string | null;
+  sums: string | null;
+  basis: string;
+}
 
 /** 0.2.9：Host 回显的远程来源：只有主机名与路径，绝无 query/fragment。 */
 interface RemotePreviewSource {
@@ -565,8 +736,8 @@ interface RemotePreviewArchive {
   sha256: string;
 }
 
-/** 0.2.11：一条来源的识别结果；dir / archive / remote 三种可以提交，其余 invalid。 */
-type UpdateSourceKind = 'dir' | 'archive' | 'remote' | 'invalid';
+/** 0.2.13：一条来源的识别结果；dir / archive / remote / repo 四种可以提交，其余 invalid。 */
+type UpdateSourceKind = 'dir' | 'archive' | 'remote' | 'repo' | 'invalid';
 
 /**
  * 0.2.9：classifyUpdateSource 的产出。value 是去掉首尾空白的原文，
@@ -582,6 +753,13 @@ interface UpdateSourceInfo {
   /** 'github' | 'https'，仅 kind==='remote' 时有值。 */
   remote?: string;
   host?: string | null;
+  /**
+   * 0.2.13：仅 kind==='repo' 时有值 —— 规范后的小写 `owner/repo` slug，
+   * 也就是这一行存进 localStorage、并且唯一会被提交给 Host 的那一串。
+   * canonical https://github.com/owner/repo、裸 github.com/owner/repo、
+   * 以及无歧义的裸 owner/repo 三种输入都归一到它；识别本身零请求、零文件访问。
+   */
+  repo?: string;
 }
 
 /**
@@ -612,8 +790,107 @@ interface UpdateMetadataChannel {
   attempted: boolean;
 }
 
-/** 0.2.11：一条显式来源在「检查」里的通道归属。宿主机目录 / 宿主机归档 / https 远程。 */
-type SourceLinkKind = 'dir' | 'archive' | 'remote';
+/** 0.2.13：一条显式来源在「检查」里的通道归属。宿主机目录 / 宿主机归档 / https 远程 / GitHub 仓库。 */
+type SourceLinkKind = 'dir' | 'archive' | 'remote' | 'repo';
+
+/**
+ * 0.2.13：一行已发布 GitHub Release 的展示模型（contract §5 + 宿主 lane 冻结口径）。
+ * 全部字段逐字来自 Host 的列表回执；**列表里永远没有 spec**，也没有任何资产被下载过，
+ * 所以这一份数据本身永远不是安装目标 —— 安装目标只能来自一次显式 release-preview 回执。
+ */
+interface RepoReleaseRow {
+  /** Host 的 release id；不可用时 null（只作 key 的补充，不参与判定）。 */
+  id: number | null;
+  tag: string;
+  /** tag 里解析出的严格 SemVer；解析不出为 null（行仍然显示，只是不可安装且没有版本可比）。 */
+  version: string | null;
+  name: string | null;
+  prerelease: boolean;
+  draft: boolean;
+  publishedAt: string | null;
+  createdAt: string | null;
+  /** Host 的 newer 判定；null = 版本解析不出来，客户端也一律按「不可判定」对待。 */
+  newer: boolean | null;
+  /** Host 的 installable（hard 原因为空）。客户端再叠一道自己的闸：见 releaseRowInstallable。 */
+  installable: boolean;
+  reasons: string[];
+  asset: RepoReleaseAsset | null;
+  /** 产生这一行的那条已保存来源原文（= canonical slug）。 */
+  sourceValue: string;
+}
+
+/** 0.2.13：一行 Release 的资产摘要；只有名字/大小/状态/摘要可用性，绝无下载链接。 */
+interface RepoReleaseAsset {
+  name: string;
+  size: number;
+  state: string;
+  digest: string | null;
+  sums: boolean;
+}
+
+/** 0.2.13：Host 回显的匿名速率信息（只在响应头带过时出现）。 */
+interface ReleaseRate {
+  limit: number | null;
+  remaining: number | null;
+  used: number | null;
+  resetAt: string | null;
+}
+
+/**
+ * 0.2.13：一份「某一页」的列表回执（已消毒）。
+ * `next` 只是整数页码 —— 客户端从不保存、从不渲染 Host 回显的任何 URL。
+ */
+interface RemoteReleasesInfo {
+  repo: string;
+  currentVersion: string;
+  page: number;
+  perPage: number;
+  maxPages: number;
+  rows: RepoReleaseRow[];
+  latestTag: string | null;
+  truncated: boolean;
+  next: number | null;
+  pagination: string;
+  reason: string | null;
+  rate: ReleaseRate | null;
+  /** 形状不合法、没进 DOM 的行数；只有数字，绝无原文。 */
+  dropped: number;
+}
+
+/** 0.2.13：一条仓库来源在本轮检查里的读取结果（可能来自多页：只由显式「加载更多」增长）。 */
+interface RepoListing {
+  repo: string;
+  status: 'done' | 'loading' | 'error';
+  rows: RepoReleaseRow[];
+  /** 已经读到过的页码（升序、去重）。用于诚实说明「这是前 N 页，不是全部」。 */
+  loadedPages: number[];
+  next: number | null;
+  maxPages: number;
+  perPage: number;
+  truncated: boolean;
+  pagination: string;
+  reason: string | null;
+  rate: ReleaseRate | null;
+  error: LocalUpdateError | null;
+  dropped: number;
+  currentVersion: string;
+}
+
+/**
+ * 0.2.13：本地浏览选择层的通道状态。
+ * 它只在用户显式点某一行的「列出」时才持有一份数据；打开这一层本身零请求。
+ * rows 复用本机列表那一份已消毒的形状（path/spec/name/version/status），
+ * 「选用」只把 path 回填进输入框，绝不添加、绝不预览、绝不安装。
+ */
+interface SourceBrowseState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  root: string;
+  rows: LocalVersionEntry[];
+  truncated: boolean;
+  dropped: number;
+  reason: string | null;
+  error: LocalUpdateError | null;
+}
 
 /** 0.2.11：一条候选来源的检查结果行；字段全部逐字来自 Host 权威回执。 */
 interface MergedVersionEntry {
@@ -679,7 +956,7 @@ interface LocalRollbackNotice {
  * ------------------------------------------------------------------ */
 
 /** 此刻主弹窗之上叠着哪一层子弹窗；null = 只有主弹窗（背景可交互）。 */
-type SubDialogKind = 'sources' | 'confirm' | 'rollback';
+type SubDialogKind = 'sources' | 'confirm' | 'rollback' | 'browse';
 
 /** 一次串行检查里的一笔失败；code 已过 safePreviewCode，绝不含原文与响应体。 */
 interface SourceCheckFailure {
@@ -715,6 +992,12 @@ interface SourceCheckRun {
   truncated: boolean;
   /** 0.2.11：某条目录来源自己的列表被 Host 截断（与候选数上限是两件事）。 */
   listingTruncated: boolean;
+  /**
+   * 0.2.13：本轮里每一条仓库来源的列表结果（顺序 = 候选顺序）。
+   * 这些行**不是**可安装行：列表没有 spec、没有下载过资产。可安装只可能来自一次
+   * 显式 release-preview。行数/页数的显示上界与「历史可读性」是分开的两件事。
+   */
+  listings: RepoListing[];
   /** 本次真正检查过的候选原文（顺序 = 行序），用于来源删除/编辑后重算汇总。 */
   candidateValues: string[];
   /** 本次用于新旧判定的参照版本；'' = 没有参照（行一律 unknown）。 */
@@ -750,6 +1033,14 @@ interface LocalUpdateError {
    * SHA256SUMS.txt、一边比 pin）。缺省时一律走两边都成立的通用短句，绝不猜。
    */
   origin?: SourceLinkKind;
+  /**
+   * 0.2.13：仅 'rate-limited' 使用 —— Host 回显的整数秒（retry-after 或按
+   * x-ratelimit-reset 算出），拿不到就是 null。界面只渲染这个数字，
+   * 绝不渲染 Host 的 message 原文。
+   */
+  retryAfter?: number | null;
+  /** 0.2.13：配额的恢复时刻（Host 回显的 ISO 串，形状不合法就 null）；与 retryAfter 一样只渲染值本身。 */
+  resetAt?: string | null;
 }
 
 type LocalUpdatePhase =
@@ -800,6 +1091,14 @@ interface LocalUpdateState {
   sourceManagerOpen: boolean;
   /** 0.2.11：正在被就地编辑的来源行下标；null = 没有编辑中的行。 */
   editingSource: number | null;
+  /**
+   * 0.2.13：来源管理里那个新增输入框的草稿。搬进控制器状态只有一个理由：
+   * 「本地浏览」是叠在来源管理之上的另一层，它选中一项时要**回填**这一串，
+   * 而回填之后仍然只有用户点「添加」才会写进列表/存储。组件局部 state 做不到跨层写回。
+   */
+  draft: string;
+  /** 0.2.13：本地浏览选择层（零自动请求；只有显式「列出」才会读一个允许的目录）。 */
+  browse: SourceBrowseState;
   /** 0.2.10：手动串行检查通道；只由页脚唯一的「检查」按钮触发，永不自动跑。 */
   run: SourceCheckRun;
   /** 0.2.10：此刻主弹窗之上的子弹窗层；'sources' 与 sourceManagerOpen 同义（保持单一事实）。 */
@@ -839,6 +1138,17 @@ interface LocalUpdateFace {
    * 只在用户点「检查」并逐条访问已保存的目录来源时调用；不预览、不安装。
    */
   versions?(dir: string): Promise<LocalVersionsInfo>;
+  /**
+   * 0.2.13：读一页**已发布**的 GitHub Releases（同源 POST，Host 侧只 GET api.github.com 一次）。
+   * 只在用户显式「检查」或显式「加载更多」时调用；列表期间零资产下载、零 spec。
+   * page 省略 = 第 1 页；客户端从不自己拼任何远程 URL，也从不保存 Host 回显的 URL。
+   */
+  releases?(repo: string, page?: number): Promise<RemoteReleasesInfo>;
+  /**
+   * 0.2.13：仓库 tag 的权威预览（同源 POST {repo,tag}）。只在用户对某个可安装且更新的 tag
+   * 点了「安装」之后调用；回执经严格校验后才进既有的显式确认层 → 官方 installBundle。
+   */
+  releasePreview?(repo: string, tag: string): Promise<LocalUpdatePreview>;
   /** 只做官方导航，用于失败/未知结果后让用户去插件页核对。 */
   openPlugins?(): void;
   /** 当前页面是否存在官方 Plugins 导航；缺失时不显示无效按钮。 */
@@ -957,15 +1267,86 @@ const DICT_ZH: Record<string, string> = {
   'update.sourceKindDir': '本机目录',
   'update.sourceKindArchive': '本机存档',
   'update.sourceKindRemote': '远程地址',
-  'update.sourceHint': '支持三种显式来源：DSH 宿主机目录的绝对路径、宿主机 .tgz 归档的绝对路径（Host 只预览 v<版本>/本包名-<版本>.tgz 这一严格布局，.tar.gz 拼写不在其中），或 https:// 远程存档地址（.tgz 或 .tar.gz）。',
-  'update.sourceLabel': '宿主机目录、归档路径或远程地址',
-  'update.sourcePlaceholder': '/path/to/artifacts 或 /path/to/local-dsh-model-usage-<版本>.tgz 或 https://github.com/owner/repo/releases/download/…',
+  'update.sourceKindRepo': 'GitHub 仓库',
+  'update.sourceHint': '支持四种显式来源：DSH 宿主机目录的绝对路径、宿主机 .tgz 归档的绝对路径（Host 只预览 v<版本>/本包名-<版本>.tgz 这一严格布局，.tar.gz 拼写不在其中）、GitHub 仓库（owner/repo，或 https://github.com/owner/repo），或 https:// 远程存档地址（.tgz 或 .tar.gz）。',
+  'update.sourceLabel': '宿主机目录、归档路径、GitHub 仓库或远程地址',
+  'update.sourcePlaceholder': '/path/to/artifacts 或 /path/to/local-dsh-model-usage-<版本>.tgz 或 owner/repo 或 https://github.com/owner/repo/releases/download/…',
   'update.sourceHintDir': '本机目录：只列出 Host 允许的目录，Host 逐个校验归档，不联网。',
   'update.sourceHintLocal': '本机存档：Host 只做校验，不会联网。',
   'update.sourceHintRemote': '远程存档：点「检查」后由 Host 下载并校验；远程来源默认关闭。',
-  'update.suggestTitle': 'Host 允许的目录（点「添加」才会进入来源列表）',
-  'update.suggestAdd': '添加这个目录',
-  'update.suggestSaved': '已添加',
+  'update.sourceHintRepo': 'GitHub 仓库：只有你点「检查」时 Host 才读一次它已发布的 Releases 页面（默认只第一页，不下载任何 .tgz 资产）；可安装的情形是那个 tag 带着与本包同名的 local-dsh-model-usage-<版本>.tgz 与同目录的 SHA256SUMS.txt，且仓库在 Host 的允许列表里、远程来源已开启（默认关闭）。',
+  // 0.2.13：来源管理里那组「允许目录」的内联清单整块删除，改由「本地浏览」这一层按需读取；
+  // 所以 suggestTitle/suggestAdd/suggestSaved 三键一起删，只留下面这批 browse* 与 origin 标签。
+  'update.sourceBrowse': '本地浏览',
+  'update.browseTitle': '浏览 DSH 宿主机',
+  'update.browseDesc': '只列 Host 已经允许的目录；点「列出」才会读取，选中的文件只回填到输入框，仍然要你点「添加」。',
+  'update.browseNoRoots': 'Host 没有报告任何允许的目录（元数据里没有允许的目录）。',
+  'update.browseRootsAria': 'DSH 宿主机允许的目录',
+  'update.browseList': '列出',
+  'update.browseListAria': '列出 {path} 里已校验的归档',
+  'update.browseLoading': '正在读取 {path}…',
+  'update.browseListed': '{path} 里已校验的归档',
+  'update.browseNone': '这个目录里没有通过校验的归档。',
+  'update.browseFilesAria': '可选择的归档',
+  'update.browseChoose': '选用',
+  'update.browseChooseAria': '把 {path} 填入来源输入框',
+  'update.browseFillNote': '这只是回填输入框；点「添加」才会保存这条来源。',
+  'update.browseCancel': '取消浏览',
+  // 0.2.13：GitHub Releases 列表行 —— 状态、原因、续读与失败短句（zh/en 槽位必须一致）。
+  'update.rowOriginRepo': '来自这次检查的 GitHub Releases 列表：Host 只读了已发布页面，没有下载任何资产；安装前还要一次经校验的 release-preview。',
+  'update.runKindRepo': 'GitHub 仓库',
+  'update.installReleaseTip': '安装 {repo} 的 {tag}：先让 Host 取这一笔并校验，再让你确认。',
+  'update.releaseBlocked': '不可安装',
+  'update.rowsHidden': '受 {max} 行的显示上限，另有 {count} 行没有显示（它们仍在结果里，不是不存在）。',
+  'update.reasonTagNameNotSemver': '该 tag 不是本插件能比较的版本号，这里仅供参考。',
+  'update.reasonVersionNotNewer': '不比当前运行的版本更新——仅供查看。',
+  'update.reasonNoTgzAsset': '该发行版根本没有 tar 包资产；GitHub 自动生成的“Source code”压缩包不是可安装包。',
+  'update.reasonAssetNameMismatch': '仓库里有 tar 包，但文件名不是本插件在该版本应有的包名，说明它不是本发行版发布的那个文件。',
+  'update.reasonAssetState': '某个资产尚未上传完成——tar 包和校验清单都算，所以现在都无法校验。',
+  'update.reasonSumsMissing': '该发行版没有可用的校验清单——可能没有 SHA256SUMS.txt，也可能那个资产已经取不到了。无法校验的压缩包一律不提供安装入口。',
+  'update.reasonDigestUnavailable': '既没有附带清单也没有公开摘要，无法确认这个压缩包的完整性。',
+  'update.reasonDigestMissing': '只有附带清单里的摘要——GitHub 没有公开可供交叉校验的第二份摘要。',
+  'update.reasonPrerelease': '预发布版本',
+  'update.reasonDraft': '草稿发行版（匿名查询看不到草稿）',
+  'update.reasonOther': '受限项 {code}',
+  'update.loadMore': '读取 {repo} 的第 {page} 页',
+  'update.releaseMoreAria': '{repo} 的续读',
+  'update.releaseLoading': '正在读取 {repo} 的第 {page} 页…',
+  'update.releaseLoaded': '{repo}：已读 {pages} 页，共 {rows} 行',
+  'update.releaseCeiling': '已到 Host 允许的最后一页（第 {page} 页，上限 {max} 页）；更早的公开版本没有被读取。',
+  'update.releaseNoNext': 'Host 没有给出可验证的下一页；这份列表不完整。',
+  'update.releaseComplete': '这个仓库的已发布版本已全部列出。',
+  'update.releaseRateInfo': 'GitHub 匿名配额：剩余 {remaining} / {limit}。',
+  'update.releaseBusy': '已有一次检查在进行。本插件同一时刻只发一个请求。',
+  'update.releaseRateLimited': 'GitHub 的匿名 API 配额已用完。没有下载任何发行版资产，也不会自动重试。请在 {seconds} 秒后再试{reset}。',
+  'update.releaseRateWithReset': '（配额在 {resetAt} 恢复）',
+  'update.releaseRateUnknown': 'GitHub 的匿名 API 配额已用完。没有下载任何发行版资产，也不会自动重试。请稍后再试。',
+  'update.releaseNotFound': '在该仓库里找不到、或无法取得这个发行版（GitHub 也可能因法律原因屏蔽，在这里看起来一样）。',
+  'update.releaseVersionMismatch': '压缩包里声明的版本与你所选发行版 tag 不一致，因此不提供安装入口。',
+  'update.releaseAssetUrlMismatch': '发行版里给出的资产地址与本来源将要拼出的地址不一致，已拒绝。',
+  'update.releaseSumsEntryMissing': '附带清单里没有这个压缩包的条目，无法从它确认摘要。',
+  'update.releaseSumsMalformed': '附带清单不是可解析的校验和列表，不能作为凭据。',
+  'update.releaseDigestMismatch': '压缩包摘要与本主机信任的某一份摘要不一致（清单与公开摘要这两路比对在取回任何压缩字节之前就会触发）；具体是哪一路只写进日志。',
+  'update.releasesFailedNetwork': '无法连接 DSH 宿主机，这份仓库列表没有被读取。',
+  'update.releasesFailedAuth': '登录状态已失效，这份仓库列表没有被读取。',
+  'update.releasesFailedUnavailable': 'Host 没有这条仓库列表接口。',
+  'update.releasesFailedServer': 'Host 没能读完这份仓库列表。',
+  'update.releasesFailedProtocol': '仓库列表的响应不合法，整份被丢弃。',
+  'update.releasesFailedRepoInvalid': '请以 owner/repo 形式填写仓库（或其规范的 GitHub 地址）——其他写法都不是合法来源。',
+  'update.releasesFailedRepoNotAllowed': '本主机的目标允许清单里没有这个仓库——这句话不涉及该仓库是否真的存在。你填的地址会在发出任何请求之前就被拒；一次重定向落进未列出的仓库时，那一跳在中途被拒（此前对已列出地址的请求确实发生过），而那个仓库自始至终没有被访问。两种情况都不写盘、不暂存、不安装。请把确切的 owner/repo 写进 remoteUpdateAllowedRepos，或改选清单内的仓库。',
+  'update.releasesFailedPageInvalid': '当前列表没有这个页码。',
+  'update.releasesFailedTagInvalid': 'tag 必须是明确的版本号（v0.2.13 或 0.2.13）。',
+  'update.releasesFailedTooLarge': '发行版列表超过可接受上限，因此整体拒绝，而不是读一半。',
+  'update.releaseSumsTooLarge': 'SHA256SUMS.txt 附带文件超过可接受上限，已拒绝。',
+  'update.releaseBodyTooLarge': '请求体超过本路由可接受的大小（4 KiB）；这与列表或校验清单无关，那两类另有说明。',
+  'update.releaseFailedNoRequest': '本主机无法完成列表的准备。没有发出请求。',
+  'update.releaseMalformed': '列表返回的不是可用的发行版数组，已拒绝。',
+  'update.releaseTagNameNotComparable': '该发行版的 tag 不是可比较的版本号，因此没有进行预览。',
+  'update.releaseRemoteDisabled': '本插件的远程来源处于关闭状态（remoteUpdateEnabled）。没有任何请求离开本机。',
+  'update.releaseUpstreamError': '该仓库有回应，但没成功（服务端错误，或不是配额限制的那类拒绝）。没有暂存、没有写盘、没有解压、没有安装；压缩包这一步失败发生在读完校验清单之后，所以这里不承诺字节数。',
+  'update.releaseUpstreamRedirect': '本主机从不跟随 API 请求的重定向，因此该回答被拒绝。这不是重定向死循环，也与下载发行版资产时那次正常跳转无关。',
+  'update.releaseUnreachable': '根本连不上该仓库（域名解析、TLS、套接字、超时或跳转过多）。没有暂存、没有写盘、没有解压、没有安装——和上游错误一样，诚实的说法是关于暂存与安装，而不是关于字节数。',
+  'update.releaseInvalidArchive': '下载没有返回可用的压缩包内容（空，或状态码不成功），因此在任何暂存之前就被拒绝——此时那份较小的校验清单已经读过了。',
   'update.suggestOrigin.config': '插件配置',
   'update.suggestOrigin.env': '环境变量',
   'update.suggestOrigin.workspace': '工作区',
@@ -1028,7 +1409,6 @@ const DICT_ZH: Record<string, string> = {
   'update.footerAria': '更新操作',
   'update.sourcesListAria': '已保存的更新地址',
   'update.sourcesTitle': '更新来源与自定义路径',
-  'update.sourcesDesc': '这里保存的行就是页脚「检查」会逐条访问的全部来源：宿主机目录的绝对路径、宿主机 .tgz 归档的绝对路径（Host 只预览 v<版本>/本包名-<版本>.tgz 的严格布局），或 https 远程存档地址（.tgz 或 .tar.gz）。系统不会替你添加任何默认来源。地址只保存在这台浏览器的 localStorage（键 {key}，最多 {max} 条）；含账号密码、?query 或 #fragment 的值不会被保存，添加、编辑、删除、打开与关闭这一层都不发起任何网络请求。',
   'update.sourcesAria': '更新来源管理',
   'update.sourceAdd': '添加',
   'update.sourceDelete': '删除',
@@ -1038,7 +1418,6 @@ const DICT_ZH: Record<string, string> = {
   'update.sourcesTruncated': '保存的地址已达 {max} 条上限，多出来的条目没有被恢复。',
   'update.sourcesDropped': '已忽略 {count} 条存储里不合规的地址（含凭据、query、fragment 或形状不合法）；它们没有进入列表。',
   'update.sourcesVolatile': '当前浏览器没有提供可用的本地存储；这些地址只保留在本次页面会话里，也不会被写入插件目录。',
-  'update.sourcesStorageNote': '删除只影响这份本地清单，不会删除任何文件，也不会卸载已安装的包；该来源这次检查到的行会同时消失。',
   'update.sourcesDone': '完成',
   'update.sourcesCloseTip': '关闭来源管理（Esc 返回更新弹窗）',
   'update.sourceErrorInvalid': '这条地址没有被保存：需要是 DSH 宿主机的绝对目录路径、以 .tgz 结尾的绝对归档路径（.tar.gz 拼写不在 Host 的严格布局里，不会被预览），或 https 远程存档地址，且不能含账号密码、?query 或 #fragment。',
@@ -1061,6 +1440,8 @@ const DICT_ZH: Record<string, string> = {
   'update.rowOriginRemote': '来自这次检查的远程预检：Host 已下载并校验，安装的是本机暂存件而非该地址。',
   'update.subdialogCloseTip': '关闭（Esc 返回上一级）',
   'update.confirmAria': '本地更新确认',
+  'update.confirmRepo': '来源仓库与 tag',
+  'update.confirmDigest': 'SHA256（Host 计算值与依据）',
   'update.rollbackAria': '官方回滚说明',
   'update.errorAlreadyInstalled': '该 tgz 的安装规格与已安装版本相同，Host 未开始安装；请换一个文件名或版本路径，本页不会自动卸载旧版。',
   'update.errorUnexpectedPackage': '安装结果不是预览确认的包/版本；Host 会尝试恢复 profile，请到插件页核对。',
@@ -1137,6 +1518,12 @@ const DICT_ZH: Record<string, string> = {
   'chart.latest': '最新',
   'chart.tableNote': '表格始终显示当前周期全量数据。',
   'chart.aria': '{unit} Token 趋势，第 {page} / {count} 页，共 {points} 个节点',
+  'chart.totalSeries': '总量（本页逐桶）',
+  'chart.totalTip': '每个节点汇总本页该时间桶内所有实际模型已上报的 Token，不受图例隐藏影响；只加已知值，整桶未知的节点断开，没有请求的桶记 0。',
+  'chart.totalAria': '总量线：本页逐桶汇总所有模型已上报的 Token，合计 {sum}，其中 {partial} 个桶含未知上报、数值不完整，{broken} 个桶全部未知已断开',
+  'chart.totalPartial': '{count} 个桶含未知上报，总量不完整',
+  'chart.totalPointPartial': '该桶含未知上报，数值只是下界',
+  'chart.modelsHidden': '已隐藏全部模型曲线；总量线仍按所有模型汇总',
   'history.group': '日/周时间导航',
   'history.prev.day': '上一天',
   'history.prev.week': '上一周',
@@ -1240,15 +1627,88 @@ const DICT_EN: Record<string, string> = {
   'update.sourceKindDir': 'local directory',
   'update.sourceKindArchive': 'local archive',
   'update.sourceKindRemote': 'remote address',
-  'update.sourceHint': 'Three explicit kinds are accepted: an absolute DSH host directory, an absolute path to a .tgz on the DSH host (the Host previews only the strict v<version>/<this package>-<version>.tgz layout, so a .tar.gz spelling is not among them), or an https remote archive address (.tgz or .tar.gz).',
-  'update.sourceLabel': 'Host directory, archive path or remote address',
-  'update.sourcePlaceholder': '/path/to/artifacts or /path/to/local-dsh-model-usage-<version>.tgz or https://github.com/owner/repo/releases/download/…',
+  'update.sourceKindRepo': 'GitHub repository',
+  'update.sourceHint': 'Four explicit kinds are accepted: an absolute DSH host directory, an absolute path to a .tgz on the DSH host (the Host previews only the strict v<version>/<this package>-<version>.tgz layout, so a .tar.gz spelling is not among them), a GitHub repository (owner/repo, or https://github.com/owner/repo), or an https remote archive address (.tgz or .tar.gz).',
+  'update.sourceLabel': 'Host directory, archive path, GitHub repository or remote address',
+  'update.sourcePlaceholder': '/path/to/artifacts or /path/to/local-dsh-model-usage-<version>.tgz or owner/repo or https://github.com/owner/repo/releases/download/…',
   'update.sourceHintDir': 'Local directory: only Host-allowed directories are listed, and the Host verifies every archive; no network request.',
   'update.sourceHintLocal': 'Local archive: the Host verifies it only; no network request.',
   'update.sourceHintRemote': 'Remote archive: the Host downloads and verifies it after you click Check; remote sources are off by default.',
-  'update.suggestTitle': 'Host-allowed directories (stored only when you click Add)',
-  'update.suggestAdd': 'Add this directory',
-  'update.suggestSaved': 'Already added',
+  'update.sourceHintRepo': 'GitHub repository: the Host reads its published Releases page once, and only when you click Check (the first page by default, no .tgz asset downloaded). An installable tag is one carrying this package\'s local-dsh-model-usage-<version>.tgz plus a SHA256SUMS.txt beside it, on a repository on the Host allow-list with remote sources enabled (off by default).',
+  // 0.2.13: the inline allowed-roots list is gone from the source manager; it is reached through
+  // the Browse layer instead, so suggestTitle/suggestAdd/suggestSaved are deleted with it and the
+  // browse* keys below take their place (the origin labels stay, they name a root in that layer).
+  'update.sourceBrowse': 'Browse host',
+  'update.browseTitle': 'Browse the DSH host',
+  'update.browseDesc': 'Only directories the Host already allows. Nothing is read until you press List, and choosing a file only fills the input — Add still has to be your click.',
+  'update.browseNoRoots': 'The Host reported no allowed directories (the metadata carries none).',
+  'update.browseRootsAria': 'Directories the DSH host allows',
+  'update.browseList': 'List',
+  'update.browseListAria': 'List verified archives in {path}',
+  'update.browseLoading': 'Reading {path}…',
+  'update.browseListed': 'Verified archives in {path}',
+  'update.browseNone': 'No archive in that directory passed verification.',
+  'update.browseFilesAria': 'Selectable archives',
+  'update.browseChoose': 'Use',
+  'update.browseChooseAria': 'Fill {path} into the source input',
+  'update.browseFillNote': 'This only fills the input; pressing Add is what saves the source.',
+  'update.browseCancel': 'Cancel browsing',
+  // 0.2.13: GitHub Releases listing rows — status, reasons, continuation and failure copy
+  // (the zh/en parameter slots below must stay identical).
+  'update.rowOriginRepo': 'From this run\'s GitHub Releases listing: the Host only read published pages and downloaded no asset; installing still needs one verified release-preview.',
+  'update.runKindRepo': 'GitHub repository',
+  'update.installReleaseTip': 'Install {tag} of {repo}: the Host fetches and verifies that one asset first, then you confirm.',
+  'update.releaseBlocked': 'Not installable',
+  'update.rowsHidden': '{max} rows is the display cap, so {count} more rows are not shown (they are still in the result, not missing).',
+  'update.reasonTagNameNotSemver': 'The tag is not a version this package can compare, so it is listed for reference only.',
+  'update.reasonVersionNotNewer': 'Not newer than the running version — listed for reference only.',
+  'update.reasonNoTgzAsset': 'This release publishes no tarball at all; GitHub\'s automatic "Source code" archive is not an installable package.',
+  'update.reasonAssetNameMismatch': 'A tarball exists, but its name is not this package\'s archive at this version, so it is not the file this release publishes.',
+  'update.reasonAssetState': 'An asset has not finished uploading — this covers the tarball and the checksum sidecar, so nothing can be verified yet.',
+  'update.reasonSumsMissing': 'There is no usable checksum manifest for that release — it may publish no SHA256SUMS.txt, or that asset may no longer be reachable. An archive we cannot verify is never offered for install.',
+  'update.reasonDigestUnavailable': 'Neither a sidecar nor a published digest is available, so nothing can confirm this archive\'s integrity.',
+  'update.reasonDigestMissing': 'Sidecar digest only — GitHub published no second digest to cross-check against.',
+  'update.reasonPrerelease': 'Pre-release',
+  'update.reasonDraft': 'Draft release (an unauthenticated query never sees drafts)',
+  'update.reasonOther': 'constraint {code}',
+  'update.loadMore': 'Read page {page} of {repo}',
+  'update.releaseMoreAria': 'Continuation for {repo}',
+  'update.releaseLoading': 'Reading page {page} of {repo}…',
+  'update.releaseLoaded': '{repo}: {pages} pages read, {rows} rows',
+  'update.releaseCeiling': 'This is the last page the Host allows (page {page} of at most {max}); older public releases were not read.',
+  'update.releaseNoNext': 'The Host gave no validatable next page, so this listing is incomplete.',
+  'update.releaseComplete': 'Every published release of this repository is listed.',
+  'update.releaseRateInfo': 'GitHub anonymous quota: {remaining} of {limit} left.',
+  'update.releaseBusy': 'A check is already running. This plugin makes one request at a time.',
+  'update.releaseRateLimited': 'GitHub\'s anonymous API quota is used up for this address. No release asset was downloaded and nothing is retried automatically. Try again in {seconds} seconds{reset}.',
+  'update.releaseRateWithReset': ' (quota resets {resetAt})',
+  'update.releaseRateUnknown': 'GitHub\'s anonymous API quota is used up for this address. No release asset was downloaded and nothing is retried automatically. Try again a little later.',
+  'update.releaseNotFound': 'That release is not found or not available at that repository (GitHub can also withhold one for legal reasons, which looks the same here).',
+  'update.releaseVersionMismatch': 'The package inside that archive declares a different version than the release tag you picked, so it was not offered for install.',
+  'update.releaseAssetUrlMismatch': 'The asset address in the release does not match the address this source would compose, so it was refused.',
+  'update.releaseSumsEntryMissing': 'The sidecar has no entry for this archive, so its digest cannot be confirmed from it.',
+  'update.releaseSumsMalformed': 'The sidecar is not a parseable checksum list, so it cannot attest anything.',
+  'update.releaseDigestMismatch': 'The archive digest does not match one of the digests this host trusts. Two of those comparisons (pin against GitHub\'s published digest, and pin against the sidecar entry) fire before a single archive byte is fetched. The specific source goes to the log, not to this sentence.',
+  'update.releasesFailedNetwork': 'Cannot reach the DSH host; the repository listing was not read.',
+  'update.releasesFailedAuth': 'The session is no longer authorized; the repository listing was not read.',
+  'update.releasesFailedUnavailable': 'This Host has no repository listing route.',
+  'update.releasesFailedServer': 'The Host could not finish reading that repository listing.',
+  'update.releasesFailedProtocol': 'The repository listing response was invalid and was dropped whole.',
+  'update.releasesFailedRepoInvalid': 'Enter a repository as owner/repo (or its plain GitHub address) — nothing else is a source.',
+  'update.releasesFailedRepoNotAllowed': 'This host\'s target allow-list does not name that repository — and this says nothing about whether the repository exists. For an address you named, the refusal happens before any request at all. For a redirect that lands in an unlisted repository, the hop is refused mid-chain (earlier requests to the allow-listed address already happened) and that repository is never contacted. Either way: nothing reaches disk, nothing is staged, nothing is installed. Add the exact owner/repo to remoteUpdateAllowedRepos, or pick an allow-listed one.',
+  'update.releasesFailedPageInvalid': 'That page number is not available for this listing.',
+  'update.releasesFailedTagInvalid': 'A tag must be a plain version (v0.2.13 or 0.2.13).',
+  'update.releasesFailedTooLarge': 'The release listing is larger than the accepted limit, so it was refused instead of partially read.',
+  'update.releaseSumsTooLarge': 'The SHA256SUMS.txt sidecar is larger than the accepted limit and was refused.',
+  'update.releaseBodyTooLarge': 'The request body is larger than this route accepts (4 KiB); this is not about a listing or a checksum manifest, which keep their own codes.',
+  'update.releaseFailedNoRequest': 'This host could not finish preparing the listing. No request was sent.',
+  'update.releaseMalformed': 'The listing answer is not a usable release array, so it was refused.',
+  'update.releaseTagNameNotComparable': 'That release\'s tag is not a comparable version, so no preview was made.',
+  'update.releaseRemoteDisabled': 'Remote sources are off for this plugin (remoteUpdateEnabled). Nothing left this machine.',
+  'update.releaseUpstreamError': 'The repository answered, but not successfully (a server-side error, or a refusal that is not a quota limit). Nothing was staged, written, extracted or installed. On the preview route an archive-step failure comes after the small SHA256SUMS.txt read, so this makes no claim about byte counts.',
+  'update.releaseUpstreamRedirect': 'This host never follows a redirect on the API call, so the answer was refused instead. This is not a redirect loop, and it is unrelated to the normal redirect a release asset download takes.',
+  'update.releaseUnreachable': 'The repository could not be reached at all (name lookup, TLS, socket, deadline, or too many redirects). Nothing was staged, written, extracted or installed; the honest claim here is about staging and installing, not about byte counts.',
+  'update.releaseInvalidArchive': 'The download did not return a usable archive body (empty, or a non-success status), so it was refused before anything was staged — the small checksum manifest had already been read at that point.',
   'update.suggestOrigin.config': 'plugin config',
   'update.suggestOrigin.env': 'environment',
   'update.suggestOrigin.workspace': 'workspace',
@@ -1311,7 +1771,6 @@ const DICT_EN: Record<string, string> = {
   'update.footerAria': 'Update actions',
   'update.sourcesListAria': 'Saved update addresses',
   'update.sourcesTitle': 'Update sources & custom path',
-  'update.sourcesDesc': 'The rows saved here are exactly what the single Check in the footer visits: an absolute DSH host directory, an absolute path to a .tgz on the DSH host (the Host previews only the strict v<version>/<this package>-<version>.tgz layout), or an https remote archive address (.tgz or .tar.gz). Nothing is ever added for you. Addresses live only in this browser\'s localStorage (key {key}, at most {max} entries); values carrying credentials, ?query or #fragment are never stored, and adding, editing, deleting, opening or closing this layer makes no network request at all.',
   'update.sourcesAria': 'Update source manager',
   'update.sourceAdd': 'Add',
   'update.sourceDelete': 'Remove',
@@ -1321,7 +1780,6 @@ const DICT_EN: Record<string, string> = {
   'update.sourcesTruncated': 'The saved list already holds {max} addresses; the extra entries were not restored.',
   'update.sourcesDropped': 'Ignored {count} stored addresses that are not allowed (credentials, query, fragment or malformed); they never reached the list.',
   'update.sourcesVolatile': 'This browser offers no usable local storage, so these addresses live only in the current page session.',
-  'update.sourcesStorageNote': 'Removing an entry only changes this local list: no file is deleted and no installed package is uninstalled. The rows that entry produced in the last check disappear with it.',
   'update.sourcesDone': 'Done',
   'update.sourcesCloseTip': 'Close source manager (Esc returns to the update dialog)',
   'update.sourceErrorInvalid': 'Not saved: use an absolute DSH host directory, an absolute path ending in .tgz (a .tar.gz spelling is outside the Host layout and can never be previewed), or an https remote archive address without credentials, ?query or #fragment.',
@@ -1344,6 +1802,8 @@ const DICT_EN: Record<string, string> = {
   'update.rowOriginRemote': 'From this run\'s remote preflight: the Host downloaded and verified it, and installs the local staged archive, not the address.',
   'update.subdialogCloseTip': 'Close (Esc returns to the previous layer)',
   'update.confirmAria': 'Local update confirmation',
+  'update.confirmRepo': 'Source repository and tag',
+  'update.confirmDigest': 'SHA256 (computed by the Host) and basis',
   'update.rollbackAria': 'Official rollback guidance',
   'update.errorAlreadyInstalled': 'This tgz has the same install spec as the installed copy, so the Host did not start; use a different file name or version path. This page never uninstalls the old copy.',
   'update.errorUnexpectedPackage': 'The install produced another package or version than the preview confirmed; the Host attempts to restore the profile. Check the Plugins page.',
@@ -1421,6 +1881,12 @@ const DICT_EN: Record<string, string> = {
   'chart.latest': 'Latest',
   'chart.tableNote': 'The table always shows the full current period.',
   'chart.aria': '{unit} token trend, page {page} / {count}, {points} nodes',
+  'chart.totalSeries': 'Total (per bucket, this page)',
+  'chart.totalTip': 'Each node sums the tokens every actual model reported in that bucket on this page, regardless of legend hiding; only known values are added, a bucket whose reports are all unknown breaks the line, and a bucket with no request is 0.',
+  'chart.totalAria': 'Total line: per-bucket sum of tokens reported by every model on this page; {sum} in total, {partial} buckets carry unknown reports and are incomplete, {broken} fully unknown buckets break the line',
+  'chart.totalPartial': '{count} buckets carry unknown reports, so the total is incomplete',
+  'chart.totalPointPartial': 'this bucket carries unknown reports, so the value is a lower bound',
+  'chart.modelsHidden': 'All model series are hidden; the total line still sums every model',
   'history.group': 'Day and week navigation',
   'history.prev.day': 'Previous day',
   'history.prev.week': 'Previous week',
@@ -2384,18 +2850,53 @@ const SERIES_COLORS: string[] = [
   '#c03a73', '#6a7f2a', '#4c5bd4', '#a34d1f', '#17876f', '#8b5a2b',
 ];
 
+/**
+ * 0.2.13：总量线的身份。这个 key 是任何真实 provider×model 都拼不出来的形状——
+ * seriesKey 的结果必定恰好含一个 U+001F 分隔符，而它一个都没有，因此永远不会撞车。
+ * 它只用于图例的 hidden 映射与 data-dshmu-total，不参与任何请求或表格口径。
+ * 0.2.16 起它还多一个用途：当作总量序列在 12 色板里的稳定取色种子（见 totalSeriesColor），
+ * 也就是说它在**颜色**上也被当成一条普通序列对待，不再有专属色。
+ */
+const TOTAL_SERIES_KEY = '\u0000total';
+
 function seriesKey(provider: string | null, model: string | null): string {
   return (provider === null ? '\u0000' : provider) + '\u001f' + (model === null ? '\u0000' : model);
 }
 
-function colorForSeries(provider: string | null, model: string | null): string {
-  const key = seriesKey(provider, model);
+/**
+ * 稳定的色板下标（FNV-1a）。普通序列与总量序列走**同一个**哈希：
+ * 同一个 key 任何时候都得到同一个起点，与出现顺序、分页、图例状态都无关。
+ */
+function paletteIndexForKey(key: string): number {
   let hash = 2166136261;
   for (let i = 0; i < key.length; i++) {
     hash ^= key.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return SERIES_COLORS[(hash >>> 0) % SERIES_COLORS.length];
+  return (hash >>> 0) % SERIES_COLORS.length;
+}
+
+function colorForSeries(provider: string | null, model: string | null): string {
+  return SERIES_COLORS[paletteIndexForKey(seriesKey(provider, model))];
+}
+
+/**
+ * 0.2.16：总量线的取色 —— 和普通序列**同一个来源**（12 色板 `SERIES_COLORS`），
+ * 不再有任何专属色：原先那支压过色板的主题中性色 `TOTAL_COLOR` 已删除。
+ * 起点是 `TOTAL_SERIES_KEY` 自己的稳定哈希（等价于「把总量也当成一条序列」），
+ * 然后从起点开始逐色向后让位，返回第一个 `usedColors` 里没有的颜色，尽量不与当前模型线重色；
+ * 12 色全被占满时无色可让，退回稳定起点 —— 结果与传入顺序无关，也不会抛错。
+ * `usedColors` 必须是**本页全部模型序列**的色（不按图例 hidden 过滤）：
+ * 只有这样取消/勾选图例才不会让总量线当场换色。
+ */
+function totalSeriesColor(usedColors: string[] = []): string {
+  const start = paletteIndexForKey(TOTAL_SERIES_KEY);
+  const taken = new Set(usedColors);
+  for (let offset = 0; offset < SERIES_COLORS.length; offset++) {
+    const index = (start + offset) % SERIES_COLORS.length;
+    if (!taken.has(SERIES_COLORS[index])) return SERIES_COLORS[index];
+  }
+  return SERIES_COLORS[start];
 }
 
 interface ChartSeries {
@@ -2409,8 +2910,55 @@ interface ChartSeries {
   requests: number;
 }
 
+/**
+ * 0.2.13：折线的一个顶点。
+ * `synthetic` 为真的顶点是「桶已被观测、但该序列没有上报」推出来的确认 0：
+ * 它只参与走线，不生成圆点/热区/tooltip，也不进小计（见 splitSeriesValues）。
+ */
+interface SeriesVertex {
+  index: number;
+  value: number;
+  synthetic?: boolean;
+}
+
+/**
+ * 0.2.13：总量线。逐桶把所有 provider×model 已上报的 Token 求和，与图例 hidden 无关。
+ * values 与 timeline.points 等长，每项只有两种取值：
+ * - number：该桶已知值的和（桶里一条上报都没有 = 确认的 0）；
+ * - null：该桶每条上报都是「未知」，没有可加的东西 —— 断开，绝不画成 0。
+ * partial[i] 为真表示该桶既有已知也有未知 ⇒ 数值只是下界（不完整）。
+ */
+interface TotalSeries {
+  key: string;
+  /**
+   * 0.2.16：普通 12 色板里的一种（见 `totalSeriesColor`），不再是主题中性色。
+   * 折线描边、节点填充、光环、图例色块全都读这一个值。
+   */
+  color: string;
+  values: Array<Count>;
+  partial: boolean[];
+  /**
+   * 0.2.15：这一桶**至少有一条模型上报**（已知或未知都算）。
+   * 它是「可查询」与「只是走线」的分界：一条上报都没有的空桶在数值上确实是 0，
+   * 总量线照旧贴着 0 走过去（0.2.13 口径一字不改），但它没有东西可查 ⇒
+   * 不画节点、不建热区、不进 tooltip、不进 Tab 顺序；而「报了 0」的桶是**真实 0**，
+   * 节点必须可以点开。见 totalBucketIsNode。
+   */
+  reported: boolean[];
+  partialCount: number;
+  unknownCount: number;
+  hasKnown: boolean;
+  max: number;
+}
+
 interface ChartModel {
   series: ChartSeries[];
+  /**
+   * 0.2.13：叠在同一坐标系上的总量线。0.2.15 起它还带着一串自己的节点：
+   * 数值不参与图例隐藏（隐藏任何模型都不改它），但可见性参与总量那条图例开关 ——
+   * `collectPointHitTargets(model, series, total)` 只在调用方把 total 传进来时才进热区列表。
+   */
+  total: TotalSeries;
   pointCount: number;
   x: number[];
   y: { max: number; ticks: number[] };
@@ -2422,7 +2970,12 @@ function missingSlots(count: number): Array<Count | undefined> {
   return out;
 }
 
-/** 从 timeline 建立序列：缺失 = undefined（不画），显式 null = 断线（不画且不计 0）。 */
+/**
+ * 从 timeline 建立序列：缺失 = undefined（该桶没有这个序列的上报），
+ * 显式 null = 未知（不画且不计 0）。0.2.13：undefined 不再一律断线——
+ * 被两个已知点夹住的缺席在折线上按 0 走（splitSeriesValues），
+ * null 依旧断开；同时产出与图例无关的总量线 model.total。
+ */
 function buildChartModel(timeline: UsageTimeline): ChartModel {
   const pointCount = timeline.points.length;
   const map = new Map<string, ChartSeries>();
@@ -2456,14 +3009,25 @@ function buildChartModel(timeline: UsageTimeline): ChartModel {
   // 图例顺序按 provider/model 稳定排列，翻页/切周期时不会因本页小计变化而重排。
   const series = Array.from(map.values()).sort((a, b) =>
     compareText(a.provider, b.provider) || compareText(a.model, b.model) || compareText(a.key, b.key));
-  // 折线是相互独立的模型序列：纵轴取单点最大值，而不是同一节点各序列之和。
+  // 折线是相互独立的模型序列：单点峰值取各序列的最大值；0.2.13 起纵轴还必须容得下
+  // 总量线——它按定义就是同一节点各序列之和，比任何单条线都高，不纳入 max 的话
+  // 上线即被裁到画布外。max 与图例 hidden 无关，所以勾选/取消不会让纵轴跳变。
   let max = 0;
   for (const item of series) {
     for (const value of item.values) {
       if (typeof value === 'number' && Number.isFinite(value) && value > max) max = value;
     }
   }
-  return { series, pointCount, x: xPositions(pointCount), y: buildYAxis(max) };
+  /*
+   * 0.2.16：总量线取色时把**未被图例过滤**的整份序列色交给它，尽量挑一个本页没人用的。
+   * 这里刻意用 `series` 而不是 `visibleSeries`：总量线的颜色是建模期决定的，
+   * 不随图例开关变化（隐藏某条模型不会让总量线「忽然不重色了」而换色）。
+   * 唯一会让它换色的是**数据本身**：翻到另一页、如果那一页多出一条序列正好占了它原本那一支，
+   * 它就会让到下一支 —— 这是「不与当前模型重色」的必然代价，与图例状态无关，也不影响任何数值。
+   */
+  const total = buildTotalSeries(timeline, series.map((item) => item.color));
+  if (total.max > max) max = total.max;
+  return { series, total, pointCount, x: xPositions(pointCount), y: buildYAxis(max) };
 }
 
 /** 图表 y 坐标；单点序列与图表使用同一个非堆叠纵轴。 */
@@ -2481,8 +3045,16 @@ interface PointHitTarget {
   value: number;
 }
 
-/** 收集当前可见 series 的所有已知点，供最近点裁决。 */
-function collectPointHitTargets(model: ChartModel, seriesList: ChartSeries[]): PointHitTarget[] {
+/**
+ * 收集当前可见 series 的所有已知点，供最近点裁决。
+ * 0.2.15：可选的第三个参数把**总量点**也放进来，并且一律排在最后 ——
+ * 与 `nearestPointAt` 的「等距先普通点」一起，保证总量点不会吞掉模型点。
+ */
+function collectPointHitTargets(
+  model: ChartModel,
+  seriesList: ChartSeries[],
+  total?: TotalSeries | null,
+): PointHitTarget[] {
   const targets: PointHitTarget[] = [];
   for (const series of seriesList) {
     for (let index = 0; index < series.values.length; index++) {
@@ -2493,12 +3065,26 @@ function collectPointHitTargets(model: ChartModel, seriesList: ChartSeries[]): P
       targets.push({ seriesKey: series.key, index, x, y: chartYFor(model, value), value });
     }
   }
+  if (total) {
+    for (let index = 0; index < total.values.length; index++) {
+      const value = total.values[index];
+      // null（整桶全未知）永远不是命中目标：未知不当 0，也不该有可命中的点。
+      if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+      // 一条上报都没有的空桶只是走线上的 0，不是可命中的节点（0.2.15）。
+      if (!totalBucketIsNode(total, index)) continue;
+      const x = model.x[index];
+      if (typeof x !== 'number' || !Number.isFinite(x)) continue;
+      targets.push({ seriesKey: total.key, index, x, y: chartYFor(model, value), value });
+    }
+  }
   return targets;
 }
 
 /**
  * 最近点裁决：只接受半径内的点；严格取距离最小者。
- * 等距（完全重合的边界情况）按传入顺序稳定取第一个，避免指针抖动时来回跳。
+ * 等距（完全重合的边界情况）按传入顺序稳定取第一个，避免指针抖动时来回跳；
+ * 0.2.15 在此之上再加一条明确的偏好：等距时永远先要**非总量**目标，
+ * 于是总量点与模型点画在同一个位置时普通点不会被吞掉（总量点离得更近才轮到它）。
  */
 function nearestPointAt(
   targets: PointHitTarget[],
@@ -2516,12 +3102,106 @@ function nearestPointAt(
     const dx = target.x - x;
     const dy = target.y - y;
     const distanceSq = dx * dx + dy * dy;
-    if (distanceSq <= maxDistanceSq && distanceSq < bestDistanceSq) {
+    if (distanceSq > maxDistanceSq) continue;
+    if (distanceSq < bestDistanceSq) {
       best = target;
       bestDistanceSq = distanceSq;
+      continue;
+    }
+    if (distanceSq === bestDistanceSq && best && best.seriesKey === TOTAL_SERIES_KEY
+      && target.seriesKey !== TOTAL_SERIES_KEY) {
+      best = target;
     }
   }
   return best;
+}
+
+/** 0.2.15：这个 seriesKey 是不是总量序列（等距偏好、命中分段、渲染都看它）。 */
+function isTotalSeriesKey(key: string): boolean {
+  return key === TOTAL_SERIES_KEY;
+}
+
+/**
+ * 0.2.15：这一桶的总量值不值得有一个可查询的节点。两个条件缺一不可：
+ * - 数值已知（null = 整桶全未知；未知不补 0，也就没有点可查）；
+ * - 这一桶**至少有一条上报**（`total.reported`）。一条上报都没有的空桶在数值上是 0，
+ *   总量线贴着 0 走过去是事实，但把它做成节点等于凭空造一个「可查询的伪节点」。
+ * 反过来，报了 0 的桶（有上报、已知和为 0）是**真实 0**：节点照旧画、照旧可点可聚焦。
+ * 缺少 `reported` 数组的历史形状（例如测试里手搓的 total）按宽松处理，不误伤。
+ */
+function totalBucketIsNode(total: TotalSeries, index: number): boolean {
+  const value = total.values[index];
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  if (Array.isArray(total.reported) && total.reported[index] !== true) return false;
+  return true;
+}
+
+/**
+ * 0.2.15：一次交互真正指向的那个点。模型点与总量点解析成同一个形状，
+ * 于是 hover / focus / pin / tooltip / 键盘五条路径共用一套代码，不存在第二条流程。
+ */
+interface ActivePointTarget {
+  /** tooltip 与 aria-label 开头的序列名。 */
+  label: string;
+  color: string;
+  value: number;
+  /** 只有总量桶会为真：该桶混有未知上报 ⇒ 数值只是下界。 */
+  partial: boolean;
+  isTotal: boolean;
+  point: TimelinePoint;
+  tooltipText: string;
+}
+
+/**
+ * 0.2.15：交互引用 → 目标点。总量走 `totalVisible`（它自己的图例开关）+ 已知数值判定，
+ * 模型走 `visibleSeries`；任何一条不满足就返回 null，隐藏的序列与换页后的旧引用
+ * 都留不下 tooltip。
+ */
+function resolvePointTarget(
+  ref: PointRef | null,
+  ctx: {
+    timeline: UsageTimeline;
+    visibleSeries: ChartSeries[];
+    total: TotalSeries;
+    totalVisible: boolean;
+    t: Translate;
+    tz: string;
+  },
+): ActivePointTarget | null {
+  if (!ref || ref.timeline !== ctx.timeline) return null;
+  const point = ctx.timeline.points[ref.index];
+  if (!point) return null;
+  if (isTotalSeriesKey(ref.seriesKey)) {
+    if (!ctx.totalVisible) return null;
+    // null（整桶未知）与「一条上报都没有」的空桶都解析不出目标：未知不补 0，
+    // 无请求的 0 也不是可查询节点 ⇒ 隐藏/翻页之后它留不下任何幽灵提示。
+    if (!totalBucketIsNode(ctx.total, ref.index)) return null;
+    const value = ctx.total.values[ref.index] as number;
+    // partial = 该桶既有已知也有未知：数值只是下界，提示里必须说出来。
+    const partial = ctx.total.partial[ref.index] === true;
+    return {
+      label: ctx.t('chart.totalSeries'),
+      color: ctx.total.color,
+      value,
+      partial,
+      isTotal: true,
+      point,
+      tooltipText: totalPointTooltipText(point, value, partial, ctx.timeline.unit, ctx.t, ctx.tz),
+    };
+  }
+  const series = ctx.visibleSeries.find((item) => item.key === ref.seriesKey);
+  if (!series) return null;
+  const value = series.values[ref.index];
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return {
+    label: seriesLabel(series, ctx.t),
+    color: series.color,
+    value,
+    partial: false,
+    isTotal: false,
+    point,
+    tooltipText: pointTooltipText(series, point, value, ctx.timeline.unit, ctx.t, ctx.tz),
+  };
 }
 
 /** 交互引用：seriesKey + index + 产生该数据的 timeline 对象身份。 */
@@ -2541,7 +3221,25 @@ function samePointRef(a: PointRef | null, b: PointRef | null): boolean {
   return a.timeline === b.timeline && a.seriesKey === b.seriesKey && a.index === b.index;
 }
 
-/** 节点 aria-label / tooltip 共用的完整文案（精确数三位分组）。 */
+/**
+ * 节点 tooltip / aria-label 的公共骨架：`序列名 · 桶时间 · 三位分组精确值 tokens`。
+ * 0.2.15 把它从 pointTooltipText 里提出来，让总量点用同一个形状、同一个千分位，
+ * 而不是另写一份容易漂移的文案。
+ */
+function pointTooltipLabelText(
+  label: string,
+  point: TimelinePoint,
+  value: number,
+  unit: TimelineUnit,
+  t: Translate,
+  tz: string,
+): string {
+  return label + ' · '
+    + formatTickTitle(point.start, unit, tz) + ' · '
+    + formatExactGrouped(value) + UI_CONTRACT.tooltipSuffix;
+}
+
+/** 模型点 aria-label / tooltip 共用的完整文案（精确数三位分组）。 */
 function pointTooltipText(
   series: ChartSeries,
   point: TimelinePoint,
@@ -2550,9 +3248,23 @@ function pointTooltipText(
   t: Translate,
   tz: string,
 ): string {
-  return seriesLabel(series, t) + ' · '
-    + formatTickTitle(point.start, unit, tz) + ' · '
-    + formatExactGrouped(value) + UI_CONTRACT.tooltipSuffix;
+  return pointTooltipLabelText(seriesLabel(series, t), point, value, unit, t, tz);
+}
+
+/**
+ * 0.2.15：总量点的同一份文案。唯一多出来的尾巴是「这个桶含未知上报」——
+ * 数值只是下界，不能让人把环的高度读成确定的数。
+ */
+function totalPointTooltipText(
+  point: TimelinePoint,
+  value: number,
+  partial: boolean,
+  unit: TimelineUnit,
+  t: Translate,
+  tz: string,
+): string {
+  const base = pointTooltipLabelText(t('chart.totalSeries'), point, value, unit, t, tz);
+  return partial ? base + ' · ' + t('chart.totalPointPartial') : base;
 }
 
 interface RectLike {
@@ -2632,20 +3344,102 @@ function tooltipBoxFor(x: number, y: number): { x: number; y: number; width: num
   return { x: left, y: top, width, height };
 }
 
-/** 把序列拆成连续段：显式 null 与稀疏缺失都会断线。 */
-function splitSeriesValues(values: Array<Count | undefined>): Array<Array<{ index: number; value: number }>> {
-  const segments: Array<Array<{ index: number; value: number }>> = [];
-  let current: Array<{ index: number; value: number }> = [];
+/**
+ * 把序列拆成折线段（0.2.13 改了「缺席」这一档，其余逐字保留）：
+ * - 显式 null = 未知 ⇒ 硬断开，绝不跨越它把两侧连起来，也绝不当 0；
+ * - 夹在两个已知数值点之间的缺席（undefined）= 该桶已被观测但这个 provider×model
+ *   没有上报 ⇒ 确认的 0，折线按 0 走过去，补出来的是 `synthetic` 顶点：
+ *   不画圆点、不进热区、不进 tooltip/小计，Tab 顺序与节点计数因此不变；
+ * - 段首/段尾的缺席没有另一端的已知点 ⇒ 不补、不外推（启用前、未来、页外的桶
+ *   根本不在 values 里，同样不会被连接）；
+ * - 单个已知点仍然只有一段（调用方按 length>=2 才画 path，圆点照旧）。
+ */
+function splitSeriesValues(values: Array<Count | undefined>): SeriesVertex[][] {
+  const segments: SeriesVertex[][] = [];
+  let current: SeriesVertex[] = [];
+  let absent: number[] = [];
   values.forEach((value, index) => {
     if (typeof value === 'number' && Number.isFinite(value)) {
+      if (current.length > 0) {
+        for (const gapIndex of absent) current.push({ index: gapIndex, value: 0, synthetic: true });
+      }
+      absent = [];
       current.push({ index, value });
-    } else if (current.length > 0) {
-      segments.push(current);
-      current = [];
+      return;
     }
+    if (value === undefined) {
+      absent.push(index);
+      return;
+    }
+    // null 与任何非法值：断开，并丢掉手头这段缺席——段尾缺席没有右端点，不补 0。
+    if (current.length > 0) segments.push(current);
+    current = [];
+    absent = [];
   });
   if (current.length > 0) segments.push(current);
   return segments;
+}
+
+/**
+ * 0.2.13：总量线。逐桶把所有 provider×model **已上报**的 Token 相加。
+ * 口径与图表本页小计（summarizeTimelinePage）同源，只是拆到了每个桶上：
+ * - 只加已知值，未知绝不按 0 计入；
+ * - 桶里既有已知又有未知 ⇒ 记为 partial（数值是不完整的下界），由词典明说；
+ * - 整桶只有未知 ⇒ null（断开）；
+ * - 桶被观测但一条上报都没有 ⇒ 0（确实没有请求）。
+ * 这里完全不读图例状态：隐藏任意模型都不会改变总量。
+ * `usedColors`（0.2.16，可选）只影响**颜色**这一个字段，不参与任何数值口径：
+ * 传入本页全部模型序列的色，总量线就会尽量挑一个不重色的常规色；省略时取稳定起点色。
+ * 数值、partial、reported、max 与它逐字节无关 —— 独立调用 `buildTotalSeries(timeline)`
+ * 的老用例不需要改一个字。
+ */
+function buildTotalSeries(timeline: UsageTimeline, usedColors: string[] = []): TotalSeries {
+  const values: Array<Count> = [];
+  const partial: boolean[] = [];
+  const reported: boolean[] = [];
+  let partialCount = 0;
+  let unknownCount = 0;
+  let hasKnown = false;
+  let max = 0;
+  for (const point of timeline.points) {
+    let sum = 0;
+    let known = 0;
+    let unknown = 0;
+    for (const value of point.values) {
+      const tokens = value.totalTokens;
+      if (tokens === null || typeof tokens !== 'number' || !Number.isFinite(tokens)) {
+        unknown += 1;
+      } else {
+        sum += tokens;
+        known += 1;
+      }
+    }
+    const incomplete = known > 0 && unknown > 0;
+    const bucket: Count = known > 0 ? sum : (point.values.length > 0 ? null : 0);
+    values.push(bucket);
+    partial.push(incomplete);
+    // 0.2.15：上报标记 = 这一桶里有没有任何一条模型上报。无请求的空桶留在数值里（=0），
+    // 但不许变成一个能被点开的「伪节点」。
+    reported.push(point.values.length > 0);
+    if (incomplete) partialCount += 1;
+    if (bucket === null) {
+      unknownCount += 1;
+      continue;
+    }
+    hasKnown = true;
+    if (bucket > max) max = bucket;
+  }
+  return {
+    key: TOTAL_SERIES_KEY,
+    color: totalSeriesColor(usedColors),
+    values,
+    partial,
+    reported,
+    partialCount,
+    unknownCount,
+    hasKnown,
+    max,
+  };
 }
 
 interface TimelinePageSummary {
@@ -2860,11 +3654,19 @@ async function previewLocalUpdate(path: string, fetchImpl?: PreviewFetchLike): P
 
 function previewErrorInfo(error: unknown, origin?: SourceLinkKind): LocalUpdateError {
   if (isPlainObject(error) && typeof error.code === 'string') {
+    const retryAfter = (error as { retryAfterSeconds?: unknown }).retryAfterSeconds;
+    const resetAt = (error as { resetAtIso?: unknown }).resetAtIso;
     return {
       code: safePreviewCode(error.code),
       ...(typeof error.status === 'number' ? { status: error.status } : {}),
       ...(typeof error.message === 'string' ? { detail: error.message } : {}),
       ...(origin === undefined ? {} : { origin }),
+      // 0.2.13：只有 rate-limited 会带这两个字段；非整数 / 非 ISO 的值一律当「不知道」。
+      ...(retryAfter === undefined ? {} : {
+        retryAfter: typeof retryAfter === 'number' && Number.isInteger(retryAfter) && retryAfter >= 0
+          ? retryAfter : null,
+      }),
+      ...(resetAt === undefined ? {} : { resetAt: typeof resetAt === 'string' ? resetAt : null }),
     };
   }
   return { code: 'network' };
@@ -2944,15 +3746,110 @@ function normalizeHostDirectory(value: unknown): string | null {
 }
 
 /**
- * 0.2.11：把一条输入判成四种之一 —— 宿主机目录 / 宿主机归档 / 远程归档 / 不可提交。
+ * 0.2.13：把一串输入规范成 canonical `owner/repo` slug；不是仓库形态就返回 null。
+ * 纯字符串判断：零请求、零文件访问、零状态改动。与 Host 的 §2 语法一字不差
+ * （`^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$`，canonical 一律小写）。
+ * 接受且只接受这三种写法：
+ *   · `https://github.com/owner/repo` —— 不多一段路径、无 query、无 fragment、无凭据、仅默认端口；
+ *   · `github.com/owner/repo`（可带 www.、`.git` 尾巴、结尾斜杠）—— 同一个仓库的裸写法；
+ *   · `owner/repo` —— 仅在**无歧义**时：两段都过仓库名字法、首段不含 `.`（否则像主机名）、
+ *     尾段不是归档后缀（`.tgz`/`.tar.gz`/`.zip`/`.gz`，那更像相对路径而不是仓库）。
+ * @param value - 输入框里的原文或存储里的一串。
+ * @returns canonical 小写 slug；不是仓库时 null。
+ */
+function normalizeRepoSlug(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (raw === '' || raw.length > RELEASE_REPO_MAX_LENGTH) return null;
+  if (PATH_CONTROL_RE.test(raw)) return null;
+  if (raw.indexOf('@') !== -1 || raw.indexOf('?') !== -1 || raw.indexOf('#') !== -1) return null;
+  // 写法一：canonical https 形态。锚死在「恰好两段」上，多一段就还是归档 URL。
+  // 结尾那一个斜杠不参与判定（Host 的 canonical 形态没有它，用户手写常有）。
+  const noSlash = raw.endsWith('/') ? raw.slice(0, -1) : raw;
+  const noGit = noSlash.endsWith('.git') ? noSlash.slice(0, -4) : noSlash;
+  const asUrl = GITHUB_REPO_URL_RE.exec(noGit);
+  if (asUrl !== null) {
+    const slug = (asUrl[1] + '/' + asUrl[2]).toLowerCase();
+    return GITHUB_REPO_SLUG_RE.test(slug) ? slug : null;
+  }
+  const asBare = GITHUB_REPO_BARE_RE.exec(noGit);
+  if (asBare !== null) {
+    const slug = (asBare[1] + '/' + asBare[2]).toLowerCase();
+    return GITHUB_REPO_SLUG_RE.test(slug) ? slug : null;
+  }
+  // 写法三：裸 owner/repo，且只在没有歧义时。
+  if (raw.indexOf(':') !== -1 || raw.indexOf('\\') !== -1) return null;
+  if (raw.charAt(0) === '/' || raw.charAt(0) === '.' || raw.charAt(0) === '-') return null;
+  const slash = raw.indexOf('/');
+  if (slash <= 0 || slash !== raw.lastIndexOf('/') || raw.indexOf('/', slash + 1) !== -1) return null;
+  const owner = raw.slice(0, slash);
+  // `.git` 尾巴是克隆地址的写法，不是仓库名的一部分；归档后缀的裸串则一律不当仓库。
+  const name = raw.slice(slash + 1).replace(/\.git$/i, '');
+  if (!REPO_SEGMENT_RE.test(owner) || !REPO_SEGMENT_RE.test(name)) return null;
+  // 首段带 `.` 更像主机名（x.test/a、github.com/owner），不当仓库 slug；www 同理。
+  if (owner.indexOf('.') !== -1 || owner === 'www') return null;
+  // 尾段是归档后缀 → 那是一个相对路径/文件名，不是仓库名（宁可 invalid，也不猜）。
+  if (/\.(?:tgz|tar\.gz|zip|gz)$/i.test(name)) return null;
+  const slug = (owner + '/' + name).toLowerCase();
+  return GITHUB_REPO_SLUG_RE.test(slug) ? slug : null;
+}
+
+/** 0.2.13：仓库 tag → 那一个版本串（`v1.2.3` 与 `1.2.3` 两种拼写都接受）。 */
+function releaseTagVersionOf(tag: unknown): string | null {
+  if (typeof tag !== 'string' || !RELEASE_TAG_RE.test(tag) || !RELEASE_TAG_VERSION_RE.test(tag)) {
+    return null;
+  }
+  return tag.charAt(0) === 'v' || tag.charAt(0) === 'V' ? tag.slice(1) : tag;
+}
+
+/**
+ * 0.2.13：Host 列出的行里哪些原因**挡住安装**（hard），哪些只是标签（soft）。
+ * 口径以宿主 lane 冻结的集合为准：校验和旁文件（SHA256SUMS.txt）缺失是 hard，
+ * 完全没有任何摘要佐证是 `digest-unavailable`（也是 hard），只有「有旁文件、没 API digest」
+ * 才是 soft 的 `digest-missing`。客户端不靠这个集合替 Host 判定可安装性（那是 `installable`），
+ * 它只作为**第二道闸**：Host 说可以但这里看到 hard 码时，一律不给安装入口。
+ */
+const RELEASE_HARD_REASONS: Record<string, boolean> = {
+  'tag-name-not-semver': true,
+  'version-not-newer': true,
+  'no-tgz-asset': true,
+  'asset-name-mismatch': true,
+  'asset-state-not-uploaded': true,
+  'sums-missing': true,
+  'digest-unavailable': true,
+};
+const RELEASE_SOFT_REASONS: Record<string, boolean> = {
+  'prerelease': true,
+  'draft': true,
+  'digest-missing': true,
+};
+
+/** 0.2.13：一行是否真的有安装入口 —— Host 的 installable 与我这一侧的 hard 码闸同时成立，且确实更新。 */
+function releaseRowInstallable(row: RepoReleaseRow | null): boolean {
+  if (row === null || typeof row !== 'object') return false;
+  if (row.installable !== true || row.newer !== true) return false;
+  if (!RELEASE_TAG_RE.test(row.tag) || releaseTagVersionOf(row.tag) === null) return false;
+  if (typeof row.version !== 'string' || !isSemver(row.version)) return false;
+  for (let index = 0; index < row.reasons.length; index += 1) {
+    if (RELEASE_HARD_REASONS[row.reasons[index]] === true) return false;
+  }
+  return true;
+}
+
+/**
+ * 0.2.11：把一条输入判成五种之一 —— 宿主机目录 / 宿主机归档 / 远程归档 / GitHub 仓库 / 不可提交。
  * 纯字符串判断：不发请求、不读文件、不排定时器、不改任何状态。
  * - archive = 宿主机绝对路径且以 .tgz 结尾（含 #fragment）→ POST /local-update/preview {path}；
  *             宿主机 .tar.gz 拼写不在 Host 的严格布局里，按 invalid 看待：不保存、不提交；
  * - dir     = 宿主机绝对目录路径（无归档后缀、无 query/fragment）→ GET /local-update/versions?dir=…；
- * - remote  = https URL；裸 github.com/owner/repo 只在提交前补 https://，裸串绝不出门
- *            → POST /remote-update/preview {url}；
- * - invalid = 其它任何值：不提交、不写 error 通道，只由短提示说明接受哪三种格式。
- * 只有 archive 与 remote 会被送进预览路由；dir 永远只走带 dir 参数的只读列表路由。
+ * - repo    = 0.2.13：canonical `owner/repo`（也接受 https://github.com/owner/repo 与无歧义裸 slug）
+ *            → POST /remote-update/releases {repo[,page]}；这一类**永不**是归档预检的输入，
+ *              也永不因为被识别就发请求：只有显式「检查」/「加载更多」才会；
+ * - remote  = https **归档** URL（含 …/releases/download/<tag>/<file>.tgz）
+ *            → POST /remote-update/preview {url}；裸 github.com/owner/repo 已归入 repo 一类；
+ * - invalid = 其它任何值：不提交、不写 error 通道，只由短提示说明接受哪四种格式。
+ * 只有 archive 与 remote 会被送进归档预览路由；dir 永远只走带 dir 参数的只读列表路由；
+ * repo 永远只走那两条 releases/release-preview 路由，且必须经用户点击。
  * @param value - 输入框里的原文或存储里的一串（首尾空白会被忽略）。
  */
 function classifyUpdateSource(value: unknown): UpdateSourceInfo {
@@ -2964,13 +3861,10 @@ function classifyUpdateSource(value: unknown): UpdateSourceInfo {
   if (isHostAbsolutePath(raw) && LOCAL_ARCHIVE_ROW_RE.test(raw)) {
     return { kind: 'archive', value: raw, url: null };
   }
-  // 裸 github.com/owner/repo：只在提交前归一成 https://，请求体里永不含裸串。
-  if (GITHUB_BARE_RE.test(raw)) {
-    const url = `https://${raw}`;
-    return url.length <= UPDATE_REMOTE_MAX_LENGTH
-      ? { kind: 'remote', value: raw, url, remote: REMOTE_HOST_GITHUB, host: 'github.com' }
-      : { kind: 'invalid', value: raw, url: null };
-  }
+  // 0.2.13：仓库形态优先于「归档 URL」判定 —— 恰好两段的 github.com 地址是仓库，
+  // 带 /releases/download/… 的才是归档；canonical slug 一律小写。
+  const repo = normalizeRepoSlug(raw);
+  if (repo !== null) return { kind: 'repo', value: repo, url: null, repo };
   if (raw.length <= UPDATE_REMOTE_MAX_LENGTH && HTTPS_URL_RE.test(raw)
     && !URL_UNSAFE_CHARS_RE.test(raw)) {
     const host = urlHostnameOf(raw);
@@ -3158,7 +4052,8 @@ function mergedEntryFromPreview(
     name: UPDATE_PACKAGE,
     version: preview.version,
     status: classifyLocalVersion(preview.version, currentVersion),
-    origin: preview.origin === 'remote' ? 'remote' : 'archive',
+    origin: preview.origin === 'remote' ? 'remote'
+      : (preview.origin === 'repo' ? 'repo' : 'archive'),
     sourceValue,
   };
 }
@@ -3229,17 +4124,34 @@ interface DisplayVersionRow {
   version: string;
   path: string;
   state: DisplayVersionState;
-  /** 这一行来自哪一类显式来源：宿主机目录 / 宿主机存档 / 远程地址。 */
+  /** 这一行来自哪一类显式来源：宿主机目录 / 宿主机存档 / 远程地址 / GitHub 仓库。 */
   origin: SourceLinkKind;
   /** 产生这一行的那条已保存来源原文（安装闸与陈旧剔除都看它）。 */
   sourceValue: string;
-  /** 唯一可以进安装链路的条目。 */
-  entry: MergedVersionEntry;
+  /**
+   * 0.2.11 起唯一的「已经拿到 Host 权威 spec」载体。
+   * 0.2.13：GitHub Releases 的列表行**没有** spec（列表里永远不该出现），所以那一类行这里是 null。
+   */
+  entry: MergedVersionEntry | null;
+  /** 0.2.13：来自某条仓库来源的一行已发布 Release；不是 release 行时为 null。 */
+  release: RepoReleaseRow | null;
+  /** 0.2.13：这一格到底给不给安装入口（Host 的 installable + 客户端 hard 码闸 + 确实更新）。 */
+  installable: boolean;
+  /** 0.2.13：release 行的展示用「路径」替代串（`owner/repo@tag`），绝不是一个宿主机路径。 */
+  label: string;
+}
+
+/** 0.2.13：一行 release 在路径那一列里显示的身份串（无协议头、无 URL，只是 repo@tag）。 */
+function releaseRowLabel(row: RepoReleaseRow): string {
+  return row.sourceValue + '@' + row.tag;
 }
 
 /**
- * 0.2.11：把「这次检查的成功项」排成一张表。
+ * 0.2.11/0.2.13：把「这次检查的成功项」排成一张表。
  * 行序 = 版本降序（同版本按路径稳定）；同路径或同 spec 只留第一条。
+ * 0.2.13 加进 GitHub Releases 的列表行：它们没有 spec、没有下载过任何资产，
+ * 因此永远只能以「带原因的标签行」出现，安装入口只给真正合格的 tag。
+ * 版本解析不出来的行排在最后（保持 Host 给出的相对顺序），绝不因为不可解析就消失。
  * 0.2.10 的「默认本机列表永远在前」随隐式扫描一起删除：这里没有任何一行不是显式检查来的。
  */
 function buildDisplayRows(
@@ -3249,6 +4161,7 @@ function buildDisplayRows(
   const rows: DisplayVersionRow[] = [];
   const seen: Record<string, boolean> = {};
   const merged = run === null ? [] : run.results;
+  const listings = run === null || run.listings === undefined ? [] : run.listings;
   const knownReference = typeof currentVersion === 'string' && STRICT_SEMVER_RE.test(currentVersion);
   const extra: MergedVersionEntry[] = [];
   for (let index = 0; index < merged.length; index += 1) {
@@ -3264,6 +4177,28 @@ function buildDisplayRows(
     if (a.path === b.path) return 0;
     return a.path < b.path ? -1 : 1;
   });
+  // 0.2.13：release 行按 tag 去重（同一条仓库来源多页读取时同一 tag 只出现一次）。
+  const releaseRows: RepoReleaseRow[] = [];
+  for (let index = 0; index < listings.length; index += 1) {
+    const listing = listings[index];
+    if (listing === null || listing === undefined) continue;
+    for (let row = 0; row < listing.rows.length; row += 1) {
+      const item = listing.rows[row];
+      const identity = 'repo:' + item.sourceValue + ':' + item.tag;
+      if (seen[identity] === true) continue;
+      seen[identity] = true;
+      releaseRows.push(item);
+    }
+  }
+  releaseRows.sort((a, b) => {
+    const order = compareSemverText(b.version, a.version);
+    if (!Number.isNaN(order) && order !== 0) return order;
+    // 不可比较的行（版本解析不出来）留在尾部，并保持 repo/tag 的稳定次序。
+    const left = releaseRowLabel(a);
+    const right = releaseRowLabel(b);
+    if (left === right) return 0;
+    return left < right ? -1 : 1;
+  });
   for (let index = 0; index < extra.length; index += 1) {
     const entry = extra[index];
     rows.push({
@@ -3274,9 +4209,43 @@ function buildDisplayRows(
       origin: entry.origin,
       sourceValue: entry.sourceValue,
       entry,
+      release: null,
+      installable: true,
+      label: entry.path,
+    });
+  }
+  for (let index = 0; index < releaseRows.length; index += 1) {
+    const item = releaseRows[index];
+    const state = knownReference ? releaseRowState(item, currentVersion) : 'unknown';
+    rows.push({
+      key: 'release:' + item.sourceValue + ':' + item.tag,
+      version: item.version === null ? item.tag : item.version,
+      path: releaseRowLabel(item),
+      state,
+      origin: 'repo',
+      sourceValue: item.sourceValue,
+      entry: null,
+      release: item,
+      installable: releaseRowInstallable(item) && state === 'newer',
+      label: releaseRowLabel(item),
     });
   }
   return rows;
+}
+
+/**
+ * 0.2.13：显示上限是「界面」的事，历史可读性是「Host 分页」的事，两件事分开说。
+ * 这一函数是**唯一**一处施加 VERSIONS_MAX_ROWS 的地方，并且把被界面藏掉的行数还回去：
+ * 界面说的永远是「还有 N 行没显示」，而不是假装这就是全部（旧的行仍然在 listing 里，
+ * 要靠「加载更多」/删除别的来源把它们带到可见区间，不是靠一个静默的数组上限）。
+ */
+function displayRowBudget(
+  run: SourceCheckRun | null,
+  currentVersion: unknown,
+): { rows: DisplayVersionRow[]; hidden: number } {
+  const all = buildDisplayRows(run, currentVersion);
+  const rows = all.length <= VERSIONS_MAX_ROWS ? all : all.slice(0, VERSIONS_MAX_ROWS);
+  return { rows, hidden: all.length - rows.length };
 }
 
 /**
@@ -3288,6 +4257,9 @@ function dropSourceFromRun(run: SourceCheckRun, sourceValue: string): SourceChec
   if (run === null || run.status === 'idle') return run;
   const results = run.results.filter((entry) => entry.sourceValue !== sourceValue);
   const failures = run.failures.filter((item) => item.sourceValue !== sourceValue);
+  // 0.2.13：仓库来源被删/被改时，它那份多页累加的列表一起消失（按 canonical slug 精确匹配）。
+  const listings = (run.listings === undefined ? [] : run.listings)
+    .filter((listing) => listing.repo !== sourceValue);
   const candidates = run.candidateValues.filter((value) => value !== sourceValue);
   const removed = run.candidateValues.length - candidates.length;
   const listedFailures = run.failures.length - failures.length;
@@ -3298,6 +4270,7 @@ function dropSourceFromRun(run: SourceCheckRun, sourceValue: string): SourceChec
     succeeded: results.length,
     results,
     failures,
+    listings,
     failuresHidden: Math.max(0, run.failuresHidden - (removed - listedFailures)),
   };
 }
@@ -3767,6 +4740,628 @@ function metadataErrorText(error: LocalUpdateError | null, t: Translate): string
   return t('update.metadataUnavailable');
 }
 
+/**
+ * 0.2.13：GitHub Releases 的协议层（contract §4/§5/§7 + 宿主 lane 冻结口径）。
+ * 三条铁律在这一层里可断言：
+ *   1) 形状不对的单行被丢弃并计数（dropped 是纯数字，被丢的原文绝不进 DOM）；
+ *      信封本身不对才抛 releases-protocol；
+ *   2) 客户端只保留**整数页码**：Host 回显的任何 URL（Link、browser_download_url、nextUrl）
+ *      都不读、不存、不渲染 —— 这一层的输出里没有 URL 字段；
+ *   3) 列表里永远没有 spec：可安装性只是 Host 的判定 + 客户端的 hard 码第二道闸，
+ *      真正的安装目标只能来自一次显式 release-preview 回执。
+ */
+
+/** 0.2.13：列表回执里 Host 唯一可能回答的来源 kind 与 host。 */
+const RELEASE_SOURCE_KIND = 'repo';
+const RELEASE_SOURCE_HOST = 'api.github.com';
+/** 0.2.13：预览回执里 Host 唯一可能回答的来源 kind 与 host（资产在 github.com 那一侧）。 */
+const RELEASE_PREVIEW_HOST = 'github.com';
+/** 0.2.13：release 展示字段的长度上界（消毒用，不是业务判定）。 */
+const RELEASE_NAME_MAX = 200;
+const RELEASE_STATE_MAX = 32;
+/** 0.2.13：可显示的发布时间形状（Host 已按 ISO-8601 回显；不合法只丢这一项）。 */
+const RELEASE_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** 0.2.13：一段可安全展示的短文本：无控制字符、有长度上界；不合法返回 null。 */
+function releaseText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (text === '' || text.length > max || PATH_CONTROL_RE.test(text)) return null;
+  return text;
+}
+
+/** 0.2.13：非负安全整数（大小/id 一类）；不合法返回 null。 */
+function releaseCountOr(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** 0.2.13：64 位小写十六进制摘要；null 是合法值（表示这一侧没有佐证）。 */
+function releaseDigestOr(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  return typeof value === 'string' && SHA256_HEX_RE.test(value) ? value : null;
+}
+
+/** 列表行里的资产摘要；形状不对只丢这一项，不丢整行。 */
+function parseReleaseAsset(raw: unknown): RepoReleaseAsset | null {
+  if (!isPlainObject(raw)) return null;
+  const name = releaseText(raw.name, RELEASE_NAME_MAX);
+  const state = releaseText(raw.state, RELEASE_STATE_MAX);
+  if (name === null || !RELEASE_ASSET_NAME_RE.test(name)) return null;
+  if (state === null) return null;
+  const size = releaseCountOr(raw.size);
+  if (size === null) return null;
+  if (typeof raw.sums !== 'boolean') return null;
+  return { name, size, state, digest: releaseDigestOr(raw.digest), sums: raw.sums === true };
+}
+
+/** 0.2.13：一行 Release 的消毒。返回 null = 这一行形状不对，只计数，绝不进 DOM。 */
+function parseReleaseRow(raw: unknown, sourceValue: string): RepoReleaseRow | null {
+  if (!isPlainObject(raw)) return null;
+  const tag = raw.tag;
+  if (typeof tag !== 'string' || !RELEASE_TAG_RE.test(tag)) return null;
+  if (typeof raw.installable !== 'boolean') return null;
+  if (typeof raw.prerelease !== 'boolean' || typeof raw.draft !== 'boolean') return null;
+  const version = typeof raw.version === 'string' && isSemver(raw.version) ? raw.version : null;
+  if (raw.version !== null && raw.version !== undefined && version === null) return null;
+  const newer = raw.newer;
+  // 缺键按「Host 没能判定」对待（null），不是把整行丢掉：行仍然要看得见。
+  if (newer !== undefined && newer !== true && newer !== false && newer !== null) return null;
+  const reasons: string[] = [];
+  if (Array.isArray(raw.reasons)) {
+    for (let index = 0; index < raw.reasons.length && reasons.length < RELEASE_REASONS_MAX; index += 1) {
+      const item = raw.reasons[index];
+      if (typeof item !== 'string') continue;
+      const code = safePreviewCode(item);
+      if (code === 'unknown' || reasons.indexOf(code) !== -1) continue;
+      reasons.push(code);
+    }
+  }
+  return {
+    id: releaseCountOr(raw.id),
+    tag,
+    version,
+    name: releaseText(raw.name, RELEASE_NAME_MAX),
+    prerelease: raw.prerelease === true,
+    draft: raw.draft === true,
+    publishedAt: typeof raw.publishedAt === 'string' && RELEASE_ISO_RE.test(raw.publishedAt)
+      ? raw.publishedAt : null,
+    createdAt: typeof raw.createdAt === 'string' && RELEASE_ISO_RE.test(raw.createdAt)
+      ? raw.createdAt : null,
+    newer: newer === true ? true : (newer === false ? false : null),
+    installable: raw.installable === true,
+    reasons,
+    asset: parseReleaseAsset(raw.asset),
+    sourceValue,
+  };
+}
+
+/** 0.2.13：分页回执里的 rate 段；任何一项不合法就整段丢弃（宁可不显示，也不显示假的配额）。 */
+function parseReleaseRate(raw: unknown): ReleaseRate | null {
+  if (!isPlainObject(raw)) return null;
+  const resetAt = typeof raw.resetAt === 'string' && RELEASE_ISO_RE.test(raw.resetAt) ? raw.resetAt : null;
+  const rate: ReleaseRate = {
+    limit: releaseCountOr(raw.limit),
+    remaining: releaseCountOr(raw.remaining),
+    used: releaseCountOr(raw.used),
+    resetAt,
+  };
+  if (rate.limit === null && rate.remaining === null && rate.used === null && resetAt === null) return null;
+  return rate;
+}
+
+/** 0.2.13：Host 回显的 next 只接受「一个比本页更大的整数页码」，别的一律当作没有下一页。 */
+function parseReleaseNext(raw: unknown, page: number, maxPages: number): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (!isPlainObject(raw)) return null;
+  const next = raw.page;
+  if (typeof next !== 'number' || !Number.isInteger(next)) return null;
+  if (next <= page || next > maxPages) return null;
+  return next;
+}
+
+/** 0.2.13：列表信封的逐字段消毒。 */
+function parseReleasesEnvelope(body: unknown, repo: string): RemoteReleasesInfo {
+  if (!isPlainObject(body)) throw previewFailure('releases-protocol');
+  const source = body.source;
+  if (!isPlainObject(source) || source.kind !== RELEASE_SOURCE_KIND
+    || source.host !== RELEASE_SOURCE_HOST || source.repo !== repo) {
+    throw previewFailure('releases-protocol');
+  }
+  const currentVersion = body.currentVersion;
+  if (typeof currentVersion !== 'string' || !STRICT_SEMVER_RE.test(currentVersion)) {
+    throw previewFailure('releases-protocol');
+  }
+  if (!Array.isArray(body.releases)) throw previewFailure('releases-protocol');
+  if (typeof body.truncated !== 'boolean') throw previewFailure('releases-protocol');
+  const page = releaseCountOr(body.page);
+  const perPage = releaseCountOr(body.perPage);
+  if (page === null || page < 1 || perPage === null || perPage < 1) {
+    throw previewFailure('releases-protocol');
+  }
+  // limits 是宿主 lane 新加的那段「把上界说清楚」的数据：有就用，没有就用客户端硬上限。
+  let maxPages = RELEASE_PAGE_HARD_MAX;
+  if (isPlainObject(body.limits)) {
+    const declared = releaseCountOr(body.limits.maxPages);
+    if (declared !== null && declared >= 1 && declared <= RELEASE_PAGE_HARD_MAX) maxPages = declared;
+  }
+  let dropped = 0;
+  const rows: RepoReleaseRow[] = [];
+  for (let index = 0; index < body.releases.length; index += 1) {
+    const row = parseReleaseRow(body.releases[index], repo);
+    if (row === null) {
+      dropped += 1;
+      continue;
+    }
+    if (rows.length >= RELEASE_ROWS_PER_SOURCE_MAX) {
+      // 合法行也要受本页显示上界约束：计入 dropped 并由 truncated 说话，绝不静默。
+      dropped += 1;
+      continue;
+    }
+    rows.push(row);
+  }
+  const latest = parseReleaseRow(body.latest, repo);
+  const paginationRaw = body.pagination;
+  const pagination = typeof paginationRaw === 'string'
+    && RELEASE_PAGINATION_SET[paginationRaw] === true ? paginationRaw : 'link-invalid';
+  const next = parseReleaseNext(body.next, page, maxPages);
+  const reasonRaw = typeof body.reason === 'string' ? safePreviewCode(body.reason) : null;
+  return {
+    repo,
+    currentVersion,
+    page,
+    perPage,
+    maxPages,
+    rows,
+    latestTag: latest === null ? null : latest.tag,
+    truncated: body.truncated === true,
+    next,
+    pagination,
+    reason: reasonRaw === null || reasonRaw === 'unknown' ? null : reasonRaw,
+    rate: parseReleaseRate(body.rate),
+    dropped,
+  };
+}
+
+/** 0.2.13：把一次非 200 的回答折成受限 code；绝不带出响应体原文。 */
+function releaseFailureCode(body: unknown, status: number): string {
+  const rawCode = isPlainObject(body)
+    ? (typeof body.error === 'string' ? body.error : typeof body.code === 'string' ? body.code : '')
+    : '';
+  if (rawCode !== '') return safePreviewCode(rawCode);
+  if (status === 401 || status === 403) return 'unauthorized';
+  if (status === 405) return 'releases-method';
+  if (status === 409) return 'busy';
+  if (status === 413) return 'releases-too-large';
+  if (status === 415) return 'unsupported-media-type';
+  if (status === 429) return 'rate-limited';
+  if (status === 404) return 'releases-unavailable';
+  return 'releases-server';
+}
+
+/** 0.2.13：受限失败对象；rate-limited 额外带上整数秒（Host 给 null 时界面就不报数字）。 */
+/** 0.2.13：失败对象上可能挂的两个配额字段（都经过消毒；Host 的 message 原文永不参与）。 */
+interface PreviewFailure extends Error {
+  code: string;
+  status?: number;
+  retryAfterSeconds?: number | null;
+  resetAtIso?: string | null;
+}
+
+function releaseFailure(body: unknown, status: number): PreviewFailure {
+  const code = releaseFailureCode(body, status);
+  const failure = previewFailure(code, status) as PreviewFailure;
+  if ((code === 'rate-limited' || code === 'unauthorized' || code === 'releases-server')
+    && isPlainObject(body)) {
+    if (code === 'rate-limited') {
+      failure.retryAfterSeconds = releaseCountOr(body.retryAfterSeconds);
+    }
+    // resetAt 只在形状合法时才带出去；null / 不合法 = 界面不提恢复时刻。
+    failure.resetAtIso = typeof body.resetAt === 'string' && RELEASE_ISO_RE.test(body.resetAt)
+      ? body.resetAt : null;
+  }
+  return failure;
+}
+
+/**
+ * 0.2.13：读一页已发布的 Releases（同源 POST {repo[,page]}）。
+ * 语法不对就**不发请求**（repo-invalid / page-invalid 都在本地判掉）；
+ * 浏览器永不直连 api.github.com，也从不提交任何 URL —— 只有 canonical slug 与页码。
+ * @param repo - 已保存的那条仓库来源（canonical owner/repo）。
+ * @param page - 省略 = 第 1 页；只有显式「加载更多」才会带上 >1 的页码。
+ * @param fetchImpl - 测试注入；生产为同源 fetch。
+ */
+async function fetchRemoteReleases(
+  repo: unknown,
+  page?: unknown,
+  fetchImpl?: PreviewFetchLike,
+): Promise<RemoteReleasesInfo> {
+  const slug = normalizeRepoSlug(repo);
+  if (slug === null) throw previewFailure('repo-invalid');
+  let pageNo: number | undefined;
+  if (page !== undefined && page !== null) {
+    if (typeof page !== 'number' || !Number.isInteger(page) || page < 1
+      || page > RELEASE_PAGE_HARD_MAX) {
+      throw previewFailure('page-invalid');
+    }
+    pageNo = page;
+  }
+  const request = fetchImpl || defaultPreviewFetch;
+  const payload: Record<string, unknown> = { [REMOTE_RELEASES_REPO_FIELD]: slug };
+  if (pageNo !== undefined) payload[REMOTE_RELEASES_PAGE_FIELD] = pageNo;
+  let response: { ok: boolean; status: number; text(): Promise<string> };
+  try {
+    response = await request(REMOTE_RELEASES_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch (_error) {
+    throw previewFailure('releases-network');
+  }
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (_error) {
+    throw previewFailure('releases-network');
+  }
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch (_error) {
+    body = null;
+  }
+  if (!response.ok) throw releaseFailure(body, response.status);
+  const info = parseReleasesEnvelope(body, slug);
+  // 回显的仓库必须就是我提交的那一个：一条仓库来源永远读不到另一个仓库的行。
+  if (info.repo !== slug) throw previewFailure('releases-protocol');
+  return info;
+}
+
+/**
+ * 0.2.13：仓库 tag 的权威预览回执消毒。六道闸缺一不可（比归档预览多两道，
+ * 因为用户确认的是「某个仓库的某个 tag」）：本包名、严格 SemVer、spec 是本机暂存件、
+ * version 必须等于 tag 里的那个版本、回显的 repo/tag 必须等于我提交的那一对。
+ * 任何一项不对 → 受限 code；这一份回执永远进不了确认层，也永远进不了安装 RPC。
+ */
+function parseRepoPreview(body: unknown, repo: string, tag: string): LocalUpdatePreview {
+  if (!isPlainObject(body)) throw previewFailure('releases-protocol');
+  const spec = typeof body.spec === 'string' ? body.spec : '';
+  if (!isStagedArchiveSpec(spec)) throw previewFailure('releases-protocol');
+  if (body.name !== UPDATE_PACKAGE) throw previewFailure('wrong-package');
+  const version = typeof body.version === 'string' ? body.version : '';
+  if (!isSemver(version)) throw previewFailure('invalid-version');
+  const tagVersion = releaseTagVersionOf(tag);
+  if (tagVersion === null) throw previewFailure('tag-invalid');
+  // tag 才是用户确认的那一件事：清单版本与它对不上就是 release-preview 的 version-mismatch。
+  if (version !== tagVersion) throw previewFailure('version-mismatch');
+  const source = body.source;
+  if (!isPlainObject(source) || source.kind !== RELEASE_SOURCE_KIND
+    || source.host !== RELEASE_PREVIEW_HOST || source.repo !== repo || source.tag !== tag) {
+    throw previewFailure('releases-protocol');
+  }
+  const path = typeof source.path === 'string' && SAFE_REMOTE_PATH_RE.test(source.path)
+    ? source.path : '';
+  let archive: RemotePreviewArchive | undefined;
+  if (isPlainObject(body.archive)) {
+    const filename = releaseText(body.archive.filename, RELEASE_NAME_MAX);
+    const bytes = releaseCountOr(body.archive.bytes);
+    const sha256 = typeof body.archive.sha256 === 'string' && SHA256_HEX_RE.test(body.archive.sha256)
+      ? body.archive.sha256 : '';
+    if (filename !== null && RELEASE_ASSET_NAME_RE.test(filename) && bytes !== null && sha256 !== '') {
+      archive = { filename, bytes, sha256 };
+    }
+  }
+  let digest: RepoPreviewDigest | undefined;
+  if (isPlainObject(body.digest) && typeof body.digest.computed === 'string'
+    && SHA256_HEX_RE.test(body.digest.computed)
+    && RELEASE_DIGEST_BASIS_SET[String(body.digest.basis)] === true) {
+    digest = {
+      computed: body.digest.computed,
+      api: releaseDigestOr(body.digest.api),
+      sums: releaseDigestOr(body.digest.sums),
+      basis: String(body.digest.basis),
+    };
+  }
+  const repoSource: RepoPreviewSource = { host: RELEASE_PREVIEW_HOST, repo, tag, path };
+  return {
+    spec,
+    name: UPDATE_PACKAGE,
+    version,
+    origin: 'repo',
+    repoSource,
+    ...(archive === undefined ? {} : { archive }),
+    ...(digest === undefined ? {} : { digest }),
+  };
+}
+
+/**
+ * 0.2.13：POST …/release-preview {repo,tag}。只有这一笔同源请求之后 Host 才会去取
+ * 那一笔资产（≤2 笔有界的资产 GET）；在此之前界面里没有任何下载。
+ * @param fetchImpl - 测试注入；生产为同源 fetch。
+ */
+async function fetchReleasePreview(
+  repo: unknown,
+  tag: unknown,
+  fetchImpl?: PreviewFetchLike,
+): Promise<LocalUpdatePreview> {
+  const slug = normalizeRepoSlug(repo);
+  if (slug === null) throw previewFailure('repo-invalid');
+  if (typeof tag !== 'string' || !RELEASE_TAG_RE.test(tag)
+    || releaseTagVersionOf(tag) === null) {
+    throw previewFailure('tag-invalid');
+  }
+  const request = fetchImpl || defaultPreviewFetch;
+  let response: { ok: boolean; status: number; text(): Promise<string> };
+  try {
+    response = await request(REMOTE_RELEASE_PREVIEW_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        [REMOTE_RELEASES_REPO_FIELD]: slug,
+        [REMOTE_RELEASE_PREVIEW_TAG_FIELD]: tag,
+      }),
+    });
+  } catch (_error) {
+    throw previewFailure('releases-network');
+  }
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (_error) {
+    throw previewFailure('releases-network');
+  }
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch (_error) {
+    body = null;
+  }
+  if (!response.ok) throw releaseFailure(body, response.status);
+  return parseRepoPreview(body, slug, tag);
+}
+
+/** 0.2.13：仓库通道的受限码 → 自己的短句；表里没有的走既有预览/安装文案表兜底。 */
+const RELEASES_ERROR_KEYS: Record<string, string> = {
+  'releases-network': 'update.releasesFailedNetwork',
+  'releases-unavailable': 'update.releasesFailedUnavailable',
+  'releases-method': 'update.releasesFailedUnavailable',
+  'releases-server': 'update.releasesFailedServer',
+  'releases-failed': 'update.releaseFailedNoRequest',
+  'releases-protocol': 'update.releasesFailedProtocol',
+  'releases-malformed': 'update.releaseMalformed',
+  'unauthorized': 'update.releasesFailedAuth',
+  'repo-invalid': 'update.releasesFailedRepoInvalid',
+  'repo-not-allowed': 'update.releasesFailedRepoNotAllowed',
+  'page-invalid': 'update.releasesFailedPageInvalid',
+  'tag-invalid': 'update.releasesFailedTagInvalid',
+  'releases-too-large': 'update.releasesFailedTooLarge',
+  'sums-too-large': 'update.releaseSumsTooLarge',
+  'too-large': 'update.releaseBodyTooLarge',
+  'remote-disabled': 'update.releaseRemoteDisabled',
+  'rate-limited': 'update.releaseRateLimited',
+  'busy': 'update.releaseBusy',
+  'release-not-found': 'update.releaseNotFound',
+  'release-tag-mismatch': 'update.releaseVersionMismatch',
+  'version-mismatch': 'update.releaseVersionMismatch',
+  'asset-url-mismatch': 'update.releaseAssetUrlMismatch',
+  'sums-entry-missing': 'update.releaseSumsEntryMissing',
+  'sums-malformed': 'update.releaseSumsMalformed',
+  'staging-unavailable': 'update.previewStagingUnavailable',
+  'proxy-unsupported': 'update.previewProxyUnsupported',
+  'remote-unreachable': 'update.releaseUnreachable',
+  'upstream-error': 'update.releaseUpstreamError',
+  'upstream-redirect': 'update.releaseUpstreamRedirect',
+  'unsupported-media-type': 'update.previewUnsupported',
+  'invalid-request': 'update.previewInvalidRequest',
+  'invalid-archive': 'update.releaseInvalidArchive',
+  'wrong-package': 'update.previewWrongPackage',
+  'invalid-version': 'update.previewInvalidVersion',
+  'not-bundle': 'update.previewNotBundle',
+  'not-newer': 'update.previewNotNewer',
+  'digest-mismatch': 'update.releaseDigestMismatch',
+  'address-blocked': 'update.previewAddressBlocked',
+  'no-tgz-asset': 'update.reasonNoTgzAsset',
+  'sums-missing': 'update.reasonSumsMissing',
+  'digest-unavailable': 'update.reasonDigestUnavailable',
+  'digest-missing': 'update.reasonDigestMissing',
+  'tag-name-not-semver': 'update.reasonTagNameNotSemver',
+  'version-not-newer': 'update.reasonVersionNotNewer',
+  'asset-name-mismatch': 'update.reasonAssetNameMismatch',
+  'asset-state-not-uploaded': 'update.reasonAssetState',
+  // 同一个 code 在预览那侧是一次 400 拒绝，不是「仅供参考」的标签：两句分开（copy sheet §E.1）。
+  'tag-name-not-semver': 'update.releaseTagNameNotComparable',
+};
+
+/** 0.2.13：一行 Release 的 reason 短码 → 短句 key（hard 与 soft 共用一张表，语气由界面决定）。 */
+const RELEASE_REASON_KEYS: Record<string, string> = {
+  'tag-name-not-semver': 'update.reasonTagNameNotSemver',
+  'version-not-newer': 'update.reasonVersionNotNewer',
+  'no-tgz-asset': 'update.reasonNoTgzAsset',
+  'asset-name-mismatch': 'update.reasonAssetNameMismatch',
+  'asset-state-not-uploaded': 'update.reasonAssetState',
+  'sums-missing': 'update.reasonSumsMissing',
+  'digest-unavailable': 'update.reasonDigestUnavailable',
+  'prerelease': 'update.reasonPrerelease',
+  'draft': 'update.reasonDraft',
+  'digest-missing': 'update.reasonDigestMissing',
+};
+
+/** 0.2.13：一笔仓库通道失败的短句。速率那条只渲染整数秒，永不渲染 Host 的 message。 */
+function releaseFailureText(error: LocalUpdateError | null, t: Translate): string {
+  if (error === null) return t('update.releasesFailedServer');
+  if (error.code === 'rate-limited') {
+    // 倒计时可能整个拿不到（retryAfterSeconds 与 resetAt 都可能是 null）：
+    // 这时换成「请稍后再试」，绝不渲染空的或 0 的倒计时。
+    if (error.retryAfter === null || error.retryAfter === undefined) {
+      return t('update.releaseRateUnknown');
+    }
+    const reset = typeof error.resetAt === 'string' && error.resetAt !== ''
+      ? t('update.releaseRateWithReset', { resetAt: error.resetAt }) : '';
+    return t('update.releaseRateLimited', { seconds: error.retryAfter, reset });
+  }
+  const key = RELEASES_ERROR_KEYS[error.code];
+  if (key !== undefined) return t(key);
+  return updateErrorText(error, t);
+}
+
+/** 0.2.13：一行的原因短句（最多 RELEASE_REASONS_MAX 条；未知码只回显受限 code）。 */
+function releaseReasonText(reasons: string[], t: Translate): string {
+  const parts: string[] = [];
+  for (let index = 0; index < reasons.length && parts.length < RELEASE_REASONS_MAX; index += 1) {
+    const code = safePreviewCode(reasons[index]);
+    if (code === 'unknown') continue;
+    const key = RELEASE_REASON_KEYS[code];
+    parts.push(key === undefined ? t('update.reasonOther', { code }) : t(key));
+  }
+  return parts.join(' · ');
+}
+
+/** 0.2.13：一行的软标签（预览版/草稿）——只作标记，绝不冒充安装判定。 */
+function releaseSoftLabels(row: RepoReleaseRow, t: Translate): string[] {
+  const labels: string[] = [];
+  if (row.prerelease === true) labels.push(t('update.reasonPrerelease'));
+  if (row.draft === true) labels.push(t('update.reasonDraft'));
+  return labels;
+}
+
+/** 0.2.13：把一份列表回执变成某条仓库来源的读取结果（页码累加、只显示已读到的那些页）。 */
+function repoListingFromInfo(info: RemoteReleasesInfo): RepoListing {
+  return {
+    repo: info.repo,
+    status: 'done',
+    rows: info.rows.slice(),
+    loadedPages: [info.page],
+    next: info.next,
+    maxPages: info.maxPages,
+    perPage: info.perPage,
+    truncated: info.truncated,
+    pagination: info.pagination,
+    reason: info.reason,
+    rate: info.rate,
+    error: null,
+    dropped: info.dropped,
+    currentVersion: info.currentVersion,
+  };
+}
+
+/**
+ * 0.2.13：把下一页并进同一条仓库来源的读取结果。
+ * 只按 tag 去重（同一 tag 不重复出现两行），保留既有顺序，绝不整表清空。
+ */
+function mergeRepoListing(current: RepoListing, info: RemoteReleasesInfo): RepoListing {
+  const rows: RepoReleaseRow[] = current.rows.slice();
+  const known: Record<string, boolean> = {};
+  for (let index = 0; index < rows.length; index += 1) known[rows[index].tag] = true;
+  let dropped = current.dropped + info.dropped;
+  for (let index = 0; index < info.rows.length; index += 1) {
+    const row = info.rows[index];
+    if (known[row.tag] === true || rows.length >= RELEASE_ROWS_PER_SOURCE_MAX) {
+      dropped += 1;
+      continue;
+    }
+    known[row.tag] = true;
+    rows.push(row);
+  }
+  const loadedPages = current.loadedPages.indexOf(info.page) === -1
+    ? current.loadedPages.concat([info.page]).sort((a, b) => a - b)
+    : current.loadedPages.slice();
+  return {
+    ...current,
+    status: 'done',
+    rows,
+    loadedPages,
+    next: info.next,
+    maxPages: Math.max(current.maxPages, info.maxPages),
+    perPage: info.perPage,
+    truncated: current.truncated === true || info.truncated === true,
+    pagination: info.pagination,
+    reason: info.reason,
+    rate: info.rate,
+    error: null,
+    dropped,
+    currentVersion: info.currentVersion,
+  };
+}
+
+/** 0.2.13：在本轮检查结果里按 canonical slug 找那条仓库来源的读取结果。 */
+function findRepoListing(run: SourceCheckRun | null, repo: string): RepoListing | null {
+  if (run === null || run.listings === undefined) return null;
+  for (let index = 0; index < run.listings.length; index += 1) {
+    if (run.listings[index].repo === repo) return run.listings[index];
+  }
+  return null;
+}
+
+/** 0.2.13：就地替换那一条仓库来源的读取结果（别的来源一行都不动，也不重排）。 */
+function replaceRepoListing(run: SourceCheckRun | null, listing: RepoListing): RepoListing[] {
+  const listings = run === null || run.listings === undefined ? [] : run.listings;
+  const next: RepoListing[] = [];
+  let replaced = false;
+  for (let index = 0; index < listings.length; index += 1) {
+    if (listings[index].repo === listing.repo) {
+      next.push(listing);
+      replaced = true;
+      continue;
+    }
+    next.push(listings[index]);
+  }
+  if (replaced !== true) next.push(listing);
+  return next;
+}
+
+/** 0.2.13：一行 Release 相对「正在运行的版本」的位置；与本机列表同一套 SemVer 判定。 */
+function releaseRowState(row: RepoReleaseRow, currentVersion: unknown): DisplayVersionState {
+  if (row.version === null) return 'unknown';
+  if (typeof currentVersion !== 'string' || !STRICT_SEMVER_RE.test(currentVersion)) return 'unknown';
+  return classifyLocalVersion(row.version, currentVersion);
+}
+
+/** 0.2.13：选择层的初始值；idle = 一次都没列过（不是错误，也不发任何请求）。 */
+function emptyBrowseState(): SourceBrowseState {
+  return {
+    status: 'idle', root: '', rows: [], truncated: false, dropped: 0, reason: null, error: null,
+  };
+}
+
+/**
+ * 0.2.13：这一条仓库来源读到头了没有 —— 三种情形分开说，绝不把「被上限截住」讲成「已全部列出」：
+ *   · 已到 Host 声明的最后一页 → 说清是第几页 / 上限几页，更早的没被读取；
+ *   · 被截但没有可验证的下一页 → 说不完整；
+ *   · 既没截也没有下一页 → 才可以讲「已全部列出」。
+ */
+function releaseEndState(listing: RepoListing): string {
+  const last = listing.loadedPages.length > 0
+    ? Math.max.apply(null, listing.loadedPages) : 0;
+  if (listing.truncated === true && last >= listing.maxPages) return 'ceiling';
+  if (listing.truncated === true || listing.pagination === 'link-invalid') return 'incomplete';
+  return 'complete';
+}
+
+function releaseEndText(listing: RepoListing, t: Translate): string {
+  const last = listing.loadedPages.length > 0
+    ? Math.max.apply(null, listing.loadedPages) : 0;
+  const state = releaseEndState(listing);
+  if (state === 'ceiling') {
+    return t('update.releaseCeiling', { page: String(last), max: String(listing.maxPages) });
+  }
+  if (state === 'incomplete') return t('update.releaseNoNext');
+  return t('update.releaseComplete');
+}
+
+/** 0.2.13：一条仓库来源是否还值得再点「加载更多」：Host 给了可验证的下一页才算。永不自动。 */
+function repoListingCanLoadMore(listing: RepoListing | null): boolean {
+  if (listing === null) return false;
+  return listing.next !== null && listing.next >= 1 && listing.next <= listing.maxPages;
+}
+
+/** 0.2.13：合格 release 行的安装目标（repo + tag 一对，绝没有别的形态）。 */
+function releaseInstallTarget(row: RepoReleaseRow | null): { repo: string; tag: string } | null {
+  if (!releaseRowInstallable(row) || row === null) return null;
+  const repo = normalizeRepoSlug(row.sourceValue);
+  if (repo === null) return null;
+  return { repo, tag: row.tag };
+}
+
 /** 按 path 找到列表里已经校验过的那一行（只有这一份数据可以驱动预览/回滚）。 */
 function findLocalVersionEntry(info: LocalVersionsInfo | null, path: string): LocalVersionEntry | null {
   if (!info) return null;
@@ -3812,6 +5407,9 @@ function createLocalUpdateFace(
   fetchImpl?: PreviewFetchLike,
   metadataFetchImpl?: ReadFetchLike,
   versionsFetchImpl?: ReadFetchLike,
+  /** 0.2.13：两条 releases 通道各自的 fetch 替身（测试注入；生产同源 fetch）。 */
+  releasesFetchImpl?: PreviewFetchLike,
+  releasePreviewFetchImpl?: PreviewFetchLike,
 ): LocalUpdateFace {
   const listeners = new Set<() => void>();
   let remote: RemoteLike | null = null;
@@ -3842,6 +5440,13 @@ function createLocalUpdateFace(
     },
     versions(dir: string): Promise<LocalVersionsInfo> {
       return fetchLocalVersions(dir, versionsFetchImpl);
+    },
+    // 0.2.13：GitHub Releases 的两条窄通道（同源 POST；浏览器永不直连 api.github.com）。
+    releases(repo: string, page?: number): Promise<RemoteReleasesInfo> {
+      return fetchRemoteReleases(repo, page, releasesFetchImpl);
+    },
+    releasePreview(repo: string, tag: string): Promise<LocalUpdatePreview> {
+      return fetchReleasePreview(repo, tag, releasePreviewFetchImpl);
     },
     canOpenPlugins(): boolean {
       const navigation = ctx && typeof ctx.get === 'function' ? ctx.get('pluginNavigation') : null;
@@ -3947,6 +5552,36 @@ interface LocalUpdateController {
   closeSubDialog(): void;
   /** 0.2.10：当前叠在哪一层子弹窗上；null = 只有主弹窗。 */
   subDialogKind(): SubDialogKind | null;
+  /* ---------------- 0.2.13：本地浏览选择层 + GitHub 仓库来源（零默认、零自动） ---------------- */
+  /** 0.2.13：写输入框草稿。纯内存、零网络、零写盘；绝不因为打字而提交任何东西。 */
+  setDraft(value: string): void;
+  /**
+   * 0.2.13：打开「本地浏览」这一层（叠在来源管理之上）。
+   * 本身零请求：可选目录只来自已经取到的 metadata.allowedRoots；不扫描、不列目录。
+   */
+  openBrowse(): void;
+  /**
+   * 0.2.13：关掉这一层回到来源管理：草稿一字不改、任何在途读取作废、
+   * 焦点由模态壳归还给打开它的「本地浏览」按钮。
+   */
+  closeBrowse(): void;
+  /**
+   * 0.2.13：显式列出**一个允许目录**（必须是 metadata.allowedRoots 里的那一条），
+   * 走既有的 GET local-update/versions?dir=…。一次一笔、迟到丢弃、不重试、不排定时器。
+   * 返回 null = 已接受并发出请求；否则是受限错误码（invalid/busy/not-allowed）。
+   */
+  listBrowseRoot(dir: string): string | null;
+  /**
+   * 0.2.13：把选中的那一条已校验归档**回填**进输入框并收起这一层。
+   * 它绝不 addSource、绝不预览、绝不安装 —— 用户仍然必须自己点「添加」。
+   */
+  useBrowseArchive(path: string): boolean;
+  /** 0.2.13：仓库 tag 的安装入口：POST …/release-preview {repo,tag} → 校验回执 → 既有显式确认层。本方法自身绝不安装。 */
+  installRelease(row: RepoReleaseRow): Promise<boolean>;
+  /** 0.2.13：显式「加载更多」：只读那一页，一次一笔；next 为 null 时直接拒绝，绝不自动翻页。 */
+  loadMoreReleases(repo: string): Promise<boolean>;
+  /** 0.2.13：此刻能不能对这条仓库来源点「加载更多」（next 有值、没有别的在途、不在安装流程里）。 */
+  canLoadMore(repo: string): boolean;
 }
 
 /** 0.2.11：元数据通道的初始值；idle = 一次都没取过（不是错误）。 */
@@ -3959,7 +5594,8 @@ function emptySourceRun(): SourceCheckRun {
   return {
     status: 'idle', candidates: 0, checked: 0, succeeded: 0,
     results: [], failures: [], failuresHidden: 0, dropped: 0, duplicates: 0,
-    truncated: false, listingTruncated: false, candidateValues: [], reference: '', attempted: false, at: null,
+    truncated: false, listingTruncated: false, listings: [],
+    candidateValues: [], reference: '', attempted: false, at: null,
   };
 }
 
@@ -3981,6 +5617,8 @@ function emptyLocalUpdateState(): LocalUpdateState {
     // 0.2.11：多一个「正在就地编辑的行下标」，默认没有。
     sources: emptyUpdateSources(), sourceManagerOpen: false, editingSource: null,
     run: emptySourceRun(), subdialog: null,
+    // 0.2.13：新增输入框的草稿与「本地浏览」层，默认空、关、一次都没列过。
+    draft: '', browse: emptyBrowseState(),
   };
 }
 
@@ -4019,6 +5657,13 @@ function createLocalUpdateController(
     metadataBusy: false, metadataToken: 0,
     /** 0.2.11：串行检查通道 —— 一次只允许一轮，迟到结果按 token 丢弃，不排定时器。 */
     runBusy: false, runToken: 0,
+    /**
+     * 0.2.13：两条新的窄通道各自一笔在途 —— 「本地浏览」列一个目录、
+     * 「加载更多」读一页 Releases。都不排定时器、不轮询、不自动重试；
+     * 迟到结果按各自的 token 丢弃。
+     */
+    browseBusy: false, browseToken: 0,
+    moreBusy: false, moreToken: 0,
   };
   const makeId = options && typeof options.requestId === 'function' ? options.requestId : makeRequestId;
   const nowMs = options && typeof options.now === 'function' ? options.now : () => Date.now();
@@ -4033,14 +5678,18 @@ function createLocalUpdateController(
     state = { ...state, ...patch };
     // 0.2.10：subdialog 是唯一的分层事实，sourceManagerOpen 只是它的别名 ——
     // 任何一次改动都由这里同步，两者永远不会互相矛盾（背景 inert 只看一个真相）。
+    // 0.2.13：'browse' 是叠在来源管理**之上**的一层，所以来源管理那层仍然算「开着」
+    // （它保持挂载、只是随之 inert），别名照样只由 subdialog 派生，绝不各说各话。
     if (Object.prototype.hasOwnProperty.call(patch, 'subdialog')) {
-      state = { ...state, sourceManagerOpen: state.subdialog === 'sources' };
+      state = { ...state, sourceManagerOpen: state.subdialog === 'sources' || state.subdialog === 'browse' };
     } else if (Object.prototype.hasOwnProperty.call(patch, 'sourceManagerOpen')) {
       const open = patch.sourceManagerOpen === true;
       state = {
         ...state,
         sourceManagerOpen: open,
-        subdialog: open ? 'sources' : (state.subdialog === 'sources' ? null : state.subdialog),
+        subdialog: open
+          ? (state.subdialog === 'browse' ? 'browse' : 'sources')
+          : (state.subdialog === 'sources' || state.subdialog === 'browse' ? null : state.subdialog),
       };
     }
     publish();
@@ -4105,6 +5754,8 @@ function createLocalUpdateController(
         // 0.2.10/0.2.11：装完这一轮的临时检查结果全部作废（运行版本已经变了），
         // 子弹窗层一并收掉；来源清单是用户资产，保留。
         subdialog: null, sourceManagerOpen: false, editingSource: null, run: emptySourceRun(),
+        // 0.2.13：装完这一轮，草稿与选择层同样收干净（来源清单是用户资产，保留）。
+        draft: '', browse: emptyBrowseState(),
         // 运行版本变了：元数据作废并立刻重取一次（不扫描，也仍然只此一处）。
         metadata: { ...emptyMetadataChannel() },
       });
@@ -4176,6 +5827,11 @@ function createLocalUpdateController(
       // 0.2.10：在途的那轮串行检查同样作废。
       gate.runToken += 1;
       gate.runBusy = false;
+      // 0.2.13：选择层与「加载更多」那两条窄通道也跟着作废（迟到的目录/页结果不再落地）。
+      gate.browseToken += 1;
+      gate.browseBusy = false;
+      gate.moreToken += 1;
+      gate.moreBusy = false;
       unbindRemote();
       offFace();
       listeners.clear();
@@ -4183,7 +5839,10 @@ function createLocalUpdateController(
     open(): void {
       if (gate.busy) return;
       // 0.2.10：打开的是主弹窗这一层；上一次遗留的子弹窗层与检查结果都不复活。
-      set({ open: true, error: state.phase === 'failed' ? state.error : null, subdialog: null, sourceManagerOpen: false });
+      set({
+        open: true, error: state.phase === 'failed' ? state.error : null,
+        subdialog: null, sourceManagerOpen: false, draft: '', browse: emptyBrowseState(),
+      });
       // 0.2.11：打开弹窗**不**读任何目录、**不**问 latest（那条路由已 410 retired）。
       // 唯一可能发生的请求是不扫描的元数据，而且一个控制器生命周期里只取一次。
       void controller.loadMetadata();
@@ -4194,9 +5853,15 @@ function createLocalUpdateController(
       // 来源清单不跟着清：它是持久化的用户资产。
       // 在途的那轮检查随之作废（迟到结果按 token 丢弃，不重试、不补发）。
       gate.runToken += 1;
+      gate.browseToken += 1;
+      gate.browseBusy = false;
+      gate.moreToken += 1;
+      gate.moreBusy = false;
       set({
         open: false, rollback: null, selectedPath: null, editingSource: null,
         subdialog: null, sourceManagerOpen: false, run: emptySourceRun(),
+        // 0.2.13：草稿与选择层属于这一次打开弹窗；关掉就收干净（存储里一个字都没写过）。
+        draft: '', browse: emptyBrowseState(),
       });
     },
     setPath(value: string): void {
@@ -4213,7 +5878,9 @@ function createLocalUpdateController(
       if (gate.busy) return;
       // 0.2.9：来源由输入内容决定，不再由单选按钮决定；识别只读字符串，不发请求。
       const info = classifyUpdateSource(state.path);
-      if (info.kind === 'invalid' || info.kind === 'dir') {
+      // 0.2.13：仓库来源不是归档 —— 它只能经 release-preview 那一窄条通道，
+      // 永远不可能被塞进归档预览路由（那里只会 422 unsupported-form）。原地不动，零请求。
+      if (info.kind === 'invalid' || info.kind === 'dir' || info.kind === 'repo') {
         // 目录不是归档，永远进不了预览路由；识别不出就原地不动，不写 error 通道。
         set({ phase: 'editing', preview: null, error: null, note: null });
         return;
@@ -4419,10 +6086,15 @@ function createLocalUpdateController(
       // 0.2.11：打开这一层只读已经取到的元数据（可能为 null）；绝不因此发任何请求。
     },
     closeSources(): void {
+      // 0.2.13：关掉来源管理 = 选择层跟着收起（它是叠在来源管理之上的），
+      // 但草稿留着：用户可能只是想看一眼列表就回来接着点「添加」。
+      gate.browseToken += 1;
+      gate.browseBusy = false;
       set({
         sourceManagerOpen: false, editingSource: null,
-        subdialog: state.subdialog === 'sources' ? null : state.subdialog,
+        subdialog: state.subdialog === 'sources' || state.subdialog === 'browse' ? null : state.subdialog,
         sources: { ...state.sources, error: null },
+        browse: emptyBrowseState(),
       });
     },
     addSource(value: string): string | null {
@@ -4447,6 +6119,8 @@ function createLocalUpdateController(
           items, dropped: state.sources.dropped, truncated: state.sources.truncated,
           error: failure === null ? null : failure, available: storage !== null,
         },
+        // 0.2.13：只有真的收进列表才清空输入框；被拒时草稿原样留着方便改。
+        draft: failure === null ? '' : state.draft,
       });
       return failure;
     },
@@ -4535,7 +6209,7 @@ function createLocalUpdateController(
           run: {
             status: 'running', candidates: candidates.length, checked: 0, succeeded: 0,
             results: [], failures: [], failuresHidden: 0, dropped: 0, duplicates: 0,
-            truncated: queue.truncated, listingTruncated: false,
+            truncated: queue.truncated, listingTruncated: false, listings: [],
             candidateValues: candidates.slice(), reference,
             attempted: true, at: started,
             ...patch,
@@ -4545,6 +6219,7 @@ function createLocalUpdateController(
       publishRun({});
       const results: MergedVersionEntry[] = [];
       const failures: SourceCheckFailure[] = [];
+      const listings: RepoListing[] = [];
       const knownPaths: Record<string, boolean> = {};
       const knownSpecs: Record<string, boolean> = {};
       let dropped = 0;
@@ -4585,6 +6260,24 @@ function createLocalUpdateController(
               batch.push(merged.entries[i]);
             }
             dropped += merged.dropped;
+          } else if (kind === 'repo') {
+            // 0.2.13：仓库来源 → 只读地列一页已发布的 Releases。
+            // 一次一笔、串行、不并发、不重试；这一页之外的旧版本只能由显式「加载更多」带来。
+            if (typeof face.releases !== 'function') throw previewFailure('releases-unavailable');
+            const info = await face.releases(value);
+            const listing = repoListingFromInfo(info);
+            listings.push(listing);
+            if (reference === '' && isSemver(info.currentVersion)) {
+              // 没有元数据参照时用这份回执自带的 currentVersion，并回填已经落下的行。
+              reference = info.currentVersion;
+              for (let i = 0; i < results.length; i += 1) {
+                results[i] = { ...results[i], status: classifyLocalVersion(results[i].version, reference) };
+              }
+            }
+            // 只有 Host 自己说「这一页被截了」才算不完整；「没有下一页」是 link-absent 的正常
+            // 到底，两件事在界面上分开说（各自的短句见续读那一块）。
+            if (listing.truncated === true) listingTruncated = true;
+            dropped += listing.dropped;
           } else if (kind === 'archive') {
             const preview = await face.preview(value);
             const entry = mergedEntryFromPreview(preview, reference, value);
@@ -4645,6 +6338,7 @@ function createLocalUpdateController(
           duplicates,
           truncated,
           listingTruncated,
+          listings: listings.slice(),
           reference,
         });
       }
@@ -4655,7 +6349,8 @@ function createLocalUpdateController(
           status: 'done', candidates: candidates.length, checked: candidates.length,
           succeeded: results.length + duplicates, results: results.slice(),
           failures: failures.slice(), failuresHidden, dropped, duplicates,
-          truncated, listingTruncated, candidateValues: candidates.slice(), reference,
+          truncated, listingTruncated, listings: listings.slice(),
+          candidateValues: candidates.slice(), reference,
           attempted: true, at: nowMs(),
         },
       });
@@ -4705,6 +6400,11 @@ function createLocalUpdateController(
         controller.closeSources();
         return;
       }
+      // 0.2.13：选择层收起后回到来源管理那一层（不是主弹窗），草稿一字不改。
+      if (kind === 'browse') {
+        controller.closeBrowse();
+        return;
+      }
       if (kind === 'rollback') {
         set({ subdialog: null, rollback: null });
         return;
@@ -4714,6 +6414,211 @@ function createLocalUpdateController(
     },
     subDialogKind(): SubDialogKind | null {
       return state.subdialog;
+    },
+    /* ---------------- 0.2.13：草稿 + 本地浏览选择层（零默认、零扫描、零隐藏写入） ---------------- */
+    setDraft(value: string): void {
+      if (state.phase === 'installing' || state.phase === 'cancelling') return;
+      const next = typeof value === 'string' ? value : '';
+      if (next === state.draft) return;
+      // 纯内存：不发请求、不写存储、不动列表，也不改任何提交目标。
+      set({ draft: next });
+    },
+    openBrowse(): void {
+      if (state.phase === 'installing' || state.phase === 'cancelling') return;
+      // 打开这一层**零请求**：可选目录只来自已经取到的 metadata.allowedRoots；
+      // 没取到就空着显示，客户端绝不为了「有点东西看」去扫目录或补取元数据。
+      gate.browseToken += 1;
+      gate.browseBusy = false;
+      set({ open: true, subdialog: 'browse', browse: emptyBrowseState(), sources: { ...state.sources, error: null } });
+    },
+    closeBrowse(): void {
+      // 在途的那一笔目录读取作废：迟到结果不再落地（不重试、不补发）。
+      gate.browseToken += 1;
+      gate.browseBusy = false;
+      // 回到来源管理这一层；草稿与列表都不动 —— 选中/取消都不会添加一条来源。
+      set({ subdialog: 'sources', browse: emptyBrowseState() });
+    },
+    listBrowseRoot(dir: string): string | null {
+      if (state.phase === 'installing' || state.phase === 'cancelling') return 'busy';
+      if (typeof face.versions !== 'function') return 'unavailable';
+      if (gate.browseBusy) return 'busy';
+      const value = normalizeHostDirectory(dir);
+      if (value === null) return 'invalid';
+      // 这一层只允许列 Host 已经允许的目录：不在 allowedRoots 里就本地拒绝，
+      // 于是「本地浏览」不可能变成一条通往宿主机任意路径的通道。零请求，也零猜测。
+      const info = state.metadata.info;
+      const roots = info === null || !Array.isArray(info.allowedRoots) ? [] : info.allowedRoots;
+      let permitted = false;
+      for (let index = 0; index < roots.length; index += 1) {
+        if (roots[index].path === value) permitted = true;
+      }
+      if (permitted !== true) return 'not-allowed';
+      gate.browseBusy = true;
+      const token = ++gate.browseToken;
+      set({
+        browse: {
+          status: 'loading', root: value, rows: [], truncated: false,
+          dropped: 0, reason: null, error: null,
+        },
+      });
+      void (async (): Promise<void> => {
+        let listing: LocalVersionsInfo | null = null;
+        let failure: LocalUpdateError | null = null;
+        try {
+          listing = face.versions ? await face.versions(value) : null;
+        } catch (error) {
+          failure = previewErrorInfo(error, 'dir');
+        }
+        gate.browseBusy = false;
+        // 关掉这一层 / 换了一个目录 / 页面卸载 → 这份迟到的列表直接丢掉。
+        if (gate.disposed || token !== gate.browseToken) return;
+        if (failure !== null || listing === null) {
+          set({
+            browse: {
+              status: 'error', root: value, rows: [], truncated: false, dropped: 0,
+              reason: null, error: failure === null ? { code: 'versions-protocol' } : failure,
+            },
+          });
+          return;
+        }
+        set({
+          browse: {
+            status: 'ready', root: value,
+            rows: listing.versions.slice(),
+            truncated: listing.truncated === true,
+            dropped: listing.dropped,
+            reason: listing.reason,
+            error: listing.reason === 'disabled' ? { code: 'disabled', origin: 'dir' } : null,
+          },
+        });
+      })();
+      return null;
+    },
+    useBrowseArchive(path: string): boolean {
+      if (state.phase === 'installing' || state.phase === 'cancelling') return false;
+      const browse = state.browse;
+      if (browse.status !== 'ready') return false;
+      // 只接受这一份已校验列表里的那一条 path；别的一律不回填（界面上也没有别的入口）。
+      let chosen: string | null = null;
+      for (let index = 0; index < browse.rows.length; index += 1) {
+        const row = browse.rows[index];
+        if (row.path === path && isStagedArchiveSpec(row.spec) && isHostAbsolutePath(row.path)) {
+          chosen = row.path;
+        }
+      }
+      if (chosen === null) return false;
+      // 回填 = 只改输入框那串草稿。添加仍然只有「添加」按钮那一条路。
+      gate.browseToken += 1;
+      gate.browseBusy = false;
+      set({ draft: chosen, subdialog: 'sources', browse: emptyBrowseState() });
+      return true;
+    },
+    async installRelease(row: RepoReleaseRow): Promise<boolean> {
+      if (gate.disposed || gate.busy || gate.runBusy || gate.moreBusy) return false;
+      if (state.phase === 'installing' || state.phase === 'cancelling') return false;
+      if (typeof face.releasePreview !== 'function') {
+        set({ error: { code: 'releases-unavailable', origin: 'repo' } });
+        return false;
+      }
+      const target = releaseInstallTarget(row);
+      if (target === null || row === null) return false;
+      // 安装信任闸（与既有链路同一条规则）：这一行必须来自一次显式「检查」，
+      // 且它所属的那条仓库来源仍然在已保存列表里；否则点什么都不做。
+      if (!sourceStillSaved(row.sourceValue)) return false;
+      if (normalizeRepoSlug(row.sourceValue) !== target.repo) return false;
+      gate.busy = true;
+      const token = ++gate.previewToken;
+      set({
+        phase: 'checking', preview: null, error: null, result: null,
+        logPath: null, note: null, selectedPath: null,
+      });
+      let preview: LocalUpdatePreview | null = null;
+      let failure: LocalUpdateError | null = null;
+      try {
+        preview = await face.releasePreview(target.repo, target.tag);
+      } catch (error) {
+        failure = previewErrorInfo(error, 'repo');
+      }
+      gate.busy = false;
+      if (gate.disposed || token !== gate.previewToken) return false;
+      if (failure !== null || preview === null) {
+        set({ phase: 'editing', error: failure === null ? { code: 'protocol', origin: 'repo' } : failure });
+        return false;
+      }
+      // 客户端再核一遍：本包、严格 SemVer、staged 本机 spec、tag 与版本一致、repo/tag 回显一致。
+      if (preview.name !== UPDATE_PACKAGE || !isSemver(preview.version)
+        || !isStagedArchiveSpec(preview.spec)
+        || preview.repoSource === undefined
+        || preview.repoSource.repo !== target.repo || preview.repoSource.tag !== target.tag
+        || preview.version !== releaseTagVersionOf(target.tag)) {
+        set({ phase: 'editing', error: { code: 'protocol', origin: 'repo' }, preview: null });
+        return false;
+      }
+      // 到这里才第一次有了「可以进安装 RPC 的那份 spec」。它只进确认层，安装仍要显式点「确认更新」。
+      set({
+        path: bareArchivePath(preview.spec), phase: 'confirm', preview,
+        requestId: null, stage: null, result: null, logPath: null, note: null,
+        error: null, selectedPath: null, rollback: null, subdialog: 'confirm',
+      });
+      return true;
+    },
+    canLoadMore(repo: string): boolean {
+      if (gate.disposed || gate.busy || gate.runBusy || gate.moreBusy) return false;
+      if (state.phase === 'installing' || state.phase === 'cancelling' || state.phase === 'unknown') return false;
+      return repoListingCanLoadMore(findRepoListing(state.run, repo));
+    },
+    async loadMoreReleases(repo: string): Promise<boolean> {
+      if (gate.disposed || gate.busy || gate.runBusy || gate.moreBusy) return false;
+      if (state.phase === 'installing' || state.phase === 'cancelling' || state.phase === 'unknown') return false;
+      if (typeof face.releases !== 'function') return false;
+      const slug = normalizeRepoSlug(repo);
+      if (slug === null) return false;
+      // 只服务本轮检查里已经存在的那条仓库来源；没检查过就没有「下一页」可言。
+      const current = findRepoListing(state.run, slug);
+      if (current === null || !repoListingCanLoadMore(current)) return false;
+      if (sourceStillSaved(slug) !== true) return false;
+      const page = current.next as number;
+      gate.moreBusy = true;
+      const token = ++gate.moreToken;
+      // 先标「在途」，但保留已读到的行 —— 老数据在新页落地之前继续可见（不做整表清空）。
+      set({
+        run: {
+          ...state.run,
+          listings: replaceRepoListing(state.run, { ...current, status: 'loading' as const }),
+        },
+      });
+      let info: RemoteReleasesInfo | null = null;
+      let failure: LocalUpdateError | null = null;
+      try {
+        info = await face.releases(slug, page);
+      } catch (error) {
+        failure = previewErrorInfo(error, 'repo');
+      }
+      gate.moreBusy = false;
+      if (gate.disposed || token !== gate.moreToken) return false;
+      const base = findRepoListing(state.run, slug);
+      if (base === null) return false;
+      if (failure !== null || info === null) {
+        // 失败只落在这一条仓库来源上：已经读到的行原样留着，界面对外说「这一页没读到」。
+        set({
+          run: {
+            ...state.run,
+            listings: replaceRepoListing(state.run, {
+              ...base, status: 'error', error: failure === null ? { code: 'releases-server', origin: 'repo' } : failure,
+            }),
+          },
+        });
+        return false;
+      }
+      const merged = mergeRepoListing(base, info);
+      set({
+        run: {
+          ...state.run,
+          listingTruncated: state.run.listingTruncated === true || merged.truncated === true,
+          listings: replaceRepoListing(state.run, merged),
+        },
+      });
+      return true;
     },
     canOpenPlugins(): boolean {
       return typeof face.canOpenPlugins === 'function' && face.canOpenPlugins();
@@ -5082,10 +6987,28 @@ const STYLE_TEXT = [
   '.dshmu-source-row{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:var(--dsw-radius-sm,6px);padding:4px 8px;}',
   '.dshmu-source-value{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:var(--dsw-alias-label-secondary,#5c6166);word-break:break-all;flex:1 1 auto;}',
   '.dshmu-source-edit-input{flex:1 1 auto;min-width:0;}',
-  '.dshmu-source-suggest{display:flex;flex-direction:column;gap:4px;margin-top:8px;}',
-  '.dshmu-suggest-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;}',
-  '.dshmu-suggest-row{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px dashed var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:var(--dsw-radius-sm,6px);padding:4px 8px;}',
   '.dshmu-suggest-origin{flex:none;font-size:11px;color:var(--dsw-alias-label-caption,#8a9099);}',
+  // 0.2.13：来源管理里那组内联「允许目录」清单已删除（.dshmu-source-suggest/-suggest-list/
+  // -suggest-row 三条规则随之去掉）；目录改在「本地浏览」这一层按需列出，origin 标签沿用上一行。
+  '.dshmu-subdialog-backdrop[data-dshmu-subdialog-layer="browse"]{z-index:80;}',
+  '.dshmu-source-browse{max-width:620px;}',
+  '.dshmu-browse-roots{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:38%;overflow:auto;}',
+  '.dshmu-browse-row{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:var(--dsw-radius-sm,6px);padding:4px 8px;}',
+  '.dshmu-browse-row[data-dshmu-browse-active="true"]{border-style:solid;border-color:var(--dsw-alias-border-brand,#4c8bf5);}',
+  '.dshmu-browse-list,.dshmu-browse-choose{flex:none;}',
+  '.dshmu-browse-target{margin:8px 0 0;font-size:12px;color:var(--dsw-alias-label-secondary,#5c6166);word-break:break-all;}',
+  '.dshmu-browse-files{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:38%;overflow:auto;}',
+  '.dshmu-browse-file{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px dashed var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:var(--dsw-radius-sm,6px);padding:4px 8px;}',
+  '.dshmu-browse-file-name{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:var(--dsw-alias-label-secondary,#5c6166);word-break:break-all;flex:1 1 auto;}',
+  '.dshmu-browse-fillnote{margin:4px 0 0;}',
+  // 0.2.13：仓库列表行的软标签与「不可安装」那格（表格四列本身一字未改）。
+  '.dshmu-release-soft{font-size:11px;color:var(--dsw-alias-label-caption,#8a9099);}',
+  '.dshmu-release-blocked{font-size:12px;color:var(--dsw-alias-label-danger,#b3261e);}',
+  '.dshmu-release-reasons{display:block;font-size:11px;line-height:1.45;color:var(--dsw-alias-label-caption,#8a9099);white-space:normal;}',
+  '.dshmu-update-versions td.dshmu-update-action--text{white-space:normal;text-align:right;width:auto;max-width:38ch;}',
+  '.dshmu-release-more{display:flex;flex-direction:column;gap:4px;margin-top:8px;padding:6px 8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:var(--dsw-radius-sm,6px);}',
+  '.dshmu-release-load-more{align-self:flex-start;}',
+  '.dshmu-update-repo,.dshmu-update-digest{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;word-break:break-all;}',
   '.dshmu-source-delete{flex:none;color:var(--dsw-alias-label-danger,#b3261e);}',
   '.dshmu-source-empty{margin:6px 0 0;}',
   '.dshmu-update-rollback-step{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary,#5c6166);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;}',
@@ -5120,6 +7043,19 @@ const STYLE_TEXT = [
   '.dshmu-grid-line{stroke:var(--dsw-alias-border-l1,rgba(127,127,127,.18));stroke-width:1;}',
   '.dshmu-axis-line{stroke:var(--dsw-alias-border-l3,#b6bac1);stroke-width:1;}',
   '.dshmu-series-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}',
+  /* 0.2.16：总量线就是普通线。0.2.13 那句「加粗一档，好压过 12 色板」连同 stroke-width:2.5
+     一起删掉 —— 线宽、端点、拐角、颜色来源全部继承上面那条 .dshmu-series-line，
+     颜色由 JS 走普通色板（totalSeriesColor），不再是主题中性色。
+     这里只保留 pointer-events:none：0.2.15 起命中一律走总量点自己的热区，这条**交互**口径不变，
+     而模型线本身也不接事件（就近裁决在 svg 层做），两侧行为因此仍然一致。
+     顺序也不再有意义：这条规则后面没有任何需要靠层减压过它的视觉声明了。 */
+  '.dshmu-total-line{pointer-events:none;}',
+  /* 0.2.16：这里原来还有一条 .dshmu-legend-total .dshmu-legend-label{font-weight:600}
+     （让总量那条图例比普通项更粗），已随特化一起删除 —— 图例项一律同字重、同填色，
+     外观只由 .dshmu-legend-item / .dshmu-legend-label 这两条通用规则决定。
+     .dshmu-legend-total 仍挂在 DOM 上，但只是个身份类，不再被样式表引用。 */
+  '.dshmu-total-note{margin:-2px 0 4px;color:var(--dsw-alias-label-tertiary,#9aa0a8);font-size:12px;font-variant-numeric:tabular-nums;}',
+  '.dshmu-hidden-hint{margin:0 0 2px;color:var(--dsw-alias-label-caption,#8a9099);font-size:12px;}',
   '.dshmu-point{stroke:var(--dsw-alias-bg-layer-1,#fff);stroke-width:1.5;pointer-events:none;}',
   '.dshmu-point-halo{fill:none;pointer-events:none;}',
   '.dshmu-hit{fill:transparent;stroke:none;pointer-events:all;cursor:pointer;}',
@@ -5127,10 +7063,19 @@ const STYLE_TEXT = [
   '.dshmu-point-node:focus-visible .dshmu-point-halo{opacity:1;}',
   '.dshmu-point-node.is-hover .dshmu-point,.dshmu-point-node.is-pinned .dshmu-point{stroke-width:2.5;}',
   '.dshmu-point-node:focus-visible .dshmu-point{stroke-width:2.5;}',
+  /* 0.2.16：0.2.15 那条 .dshmu-total-point{fill:none;stroke:…;stroke-width:1.5}（空心环，
+     比普通点大 1.5、描边走主题中性色）整条删除。总量点现在由上面这三条**通用**规则管到底：
+     .dshmu-point 的描边/宽度、以及 hover / pinned / focus-visible 的加粗，一套都不少、一套也不多。
+     `dshmu-total-point` 这个类名仍然渲染在 DOM 上，但它不再出现在样式表里 —— 纯身份 + 选择器钩子。
+     代价是同点精确重叠时，后追加的总量实心点会盖住模型点（0.2.15 靠空心环避开的那件事）；
+     命中与 Tab 顺序仍然各自独立，普通点不会被吞。 */
   '.dshmu-chart-tooltip{box-sizing:border-box;width:100%;height:100%;padding:7px 9px;border:1px solid var(--dsw-alias-border-l2,#d0d3d9);border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2329);box-shadow:0 2px 8px rgba(0,0,0,.14);font-size:11px;line-height:1.35;pointer-events:none;overflow:hidden;}',
   '.dshmu-tooltip-series{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
   '.dshmu-tooltip-time{display:block;color:var(--dsw-alias-label-caption,#8a9099);font-size:10px;}',
   '.dshmu-tooltip-value{display:block;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;}',
+  /* 0.2.15：总量点提示里那句「该桶含未知上报，数值只是下界」，与图例下方那条
+     chart.totalPartial 用同一档灰色，不抢数值本身的视觉权重。 */
+  '.dshmu-tooltip-note{display:block;color:var(--dsw-alias-label-tertiary,#9aa0a8);font-size:10px;}',
   '.dshmu-tooltip-foreign{overflow:visible;pointer-events:none;}',
   '.dshmu-chart-empty{display:flex;align-items:center;justify-content:center;min-height:240px;color:var(--dsw-alias-label-secondary,#5c6166);font-size:13px;}',
   '.dshmu-chart-pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;color:var(--dsw-alias-label-caption,#8a9099);font-size:12px;}',
@@ -5534,38 +7479,182 @@ function UsageChart(props: UsageChartProps) {
   const visibleSeries = model.series.filter((series) => !hidden[series.key]);
   const allHidden = model.series.length > 0 && visibleSeries.length === 0;
   const hasKnown = visibleSeries.some((series) => splitSeriesValues(series.values).length > 0);
+  /*
+   * 0.2.13：总量线。model.total 由 buildChartModel 只看 timeline 算出来，
+   * 隐藏任意模型都不会改变它的数值与形状；这里唯一的开关是它自己画不画。
+   * 它不进 visibleSeries、不进 hitTargets、不进 allHidden 的「模型」判定。
+   */
+  const totalDrawable = model.total.hasKnown;
+  const totalHidden = hidden[TOTAL_SERIES_KEY] === true;
+  const totalVisible = totalDrawable && !totalHidden;
+  let totalKnownSum = 0;
+  for (const value of model.total.values) {
+    if (typeof value === 'number' && Number.isFinite(value)) totalKnownSum += value;
+  }
   const yFor = (value: number) => chartYFor(model, value);
+  /*
+   * 0.2.15：总量点进同一份命中列表 —— 模型点在前、总量点在后（collectPointHitTargets
+   * 只往后追加），配合 nearestPointAt 的「等距先模型」偏好，普通点永远不会被总量点吞掉。
+   * 总量图例关掉，或整页没有任何可加数值时传 null ⇒ 它的点既不可命中也不可聚焦。
+   */
   const hitTargets = useMemo(
-    () => collectPointHitTargets(model, model.series.filter((series) => !hidden[series.key])),
-    [model, hidden],
+    () => collectPointHitTargets(
+      model,
+      model.series.filter((series) => !hidden[series.key]),
+      totalVisible ? model.total : null,
+    ),
+    [model, hidden, totalVisible],
   );
 
-  /** 只认“当前 timeline 对象 + 仍可见 + 仍有值”的交互引用。 */
-  const stillKnown = (ref: PointRef | null): PointRef | null => {
-    if (!ref || ref.timeline !== timeline) return null;
-    const series = visibleSeries.find((item) => item.key === ref.seriesKey);
-    if (!series || ref.index < 0 || ref.index >= series.values.length) return null;
-    const value = series.values[ref.index];
-    return typeof value === 'number' && Number.isFinite(value) ? ref : null;
-  };
+  /**
+   * 只认“当前 timeline 对象 + 仍可见 + 仍有值”的交互引用。
+   * 0.2.15：可见性与取值全部交给 resolvePointTarget —— 模型看 visibleSeries，
+   * 总量看 totalVisible，两者共用一条解析路径，不存在「总量另算一套」。
+   */
+  const resolveRef = (ref: PointRef | null): ActivePointTarget | null => resolvePointTarget(ref, {
+    timeline,
+    visibleSeries,
+    total: model.total,
+    totalVisible,
+    t,
+    tz,
+  });
+  const stillKnown = (ref: PointRef | null): PointRef | null => (resolveRef(ref) ? ref : null);
   const pinnedRef = stillKnown(pinned);
   const focusedRef = stillKnown(focused);
   const hoverRef = stillKnown(hover);
   const activeRef = pinnedRef || focusedRef || hoverRef;
-  const activeSeries = activeRef
-    ? visibleSeries.find((series) => series.key === activeRef.seriesKey) || null
-    : null;
-  const activeValue = activeRef && activeSeries && typeof activeSeries.values[activeRef.index] === 'number'
-    ? activeSeries.values[activeRef.index] as number
-    : null;
-  const activePoint = activeRef ? timeline.points[activeRef.index] : null;
+  const activeTarget = activeRef ? resolveRef(activeRef) : null;
   const activeState = pinnedRef ? 'pinned' : focusedRef ? 'focused' : 'hover';
-  const activeTooltipText = activeRef && activeSeries && activePoint && activeValue !== null
-    ? pointTooltipText(activeSeries, activePoint, activeValue, timeline.unit, t, tz)
-    : '';
-  const activeBox = activeRef && activeValue !== null
-    ? tooltipBoxFor(model.x[activeRef.index], yFor(activeValue))
+  const activeBox = activeRef && activeTarget
+    ? tooltipBoxFor(model.x[activeRef.index], yFor(activeTarget.value))
     : null;
+
+  /**
+   * 0.2.15：hover / focus / pin 的状态裁决与类名拼装。模型点与总量点调用同一个函数，
+   * 少一条状态都算「不一致」，所以这段不允许在任一侧复制。
+   */
+  const pointStateOf = (ref: PointRef): string => (pinnedRef && samePointRef(pinnedRef, ref)
+    ? 'pinned'
+    : focusedRef && samePointRef(focusedRef, ref)
+      ? 'focused'
+      : hoverRef && samePointRef(hoverRef, ref)
+        ? 'hover'
+        : 'idle');
+  const pointClassOf = (ref: PointRef, extra: string): string => {
+    const state = pointStateOf(ref);
+    return 'dshmu-point-node' + extra
+      + (state === 'pinned' ? ' is-pinned' : '')
+      + (state === 'focused' ? ' is-focus' : '')
+      + (state === 'hover' ? ' is-hover' : '');
+  };
+  /** 只有 pinned / focused 才把 tooltip 挂到 aria-describedby（hover 不挂，沿用 0.2.1 口径）。 */
+  const describedByOf = (ref: PointRef): string | undefined => {
+    const state = pointStateOf(ref);
+    return activeRef !== null && samePointRef(activeRef, ref)
+      && (state === 'pinned' || state === 'focused')
+      ? TOOLTIP_ID
+      : undefined;
+  };
+  /**
+   * 0.2.15：一个可交互节点 = g(role=button, tabIndex=0, aria-*) + 光环 + 可见点 + 透明热区。
+   * 模型点与总量点**共用**这份构造，差异只有：身份属性、可见点的形状常量与颜色。
+   */
+  const buildPointNode = (node: {
+    key: string;
+    extraClass: string;
+    seriesKey: string;
+    index: number;
+    x: number;
+    y: number;
+    value: number;
+    color: string;
+    tooltip: string;
+    visibleClass: string;
+    visibleRadius: number;
+    visibleFill: string;
+    visibleStroke: string | null;
+    /** 光环 / 热区的类名：模型点用契约原名，总量点在同名之后再挂一个自己的身份类。 */
+    haloClass: string;
+    hitClass: string;
+    identity: Record<string, unknown> | null;
+  }) => {
+    const ref: PointRef = { seriesKey: node.seriesKey, index: node.index, timeline };
+    const pointState = pointStateOf(ref);
+    const active = pointState !== 'idle';
+    const visibleCircle: Record<string, unknown> = {
+      className: node.visibleClass,
+      cx: node.x,
+      cy: node.y,
+      r: node.visibleRadius,
+      fill: node.visibleFill,
+      'data-dshmu-visible': 'true',
+      'aria-label': node.tooltip,
+    };
+    if (node.visibleStroke !== null) {
+      visibleCircle.stroke = node.visibleStroke;
+      visibleCircle.strokeWidth = 1.5;
+    }
+    if (node.identity) Object.assign(visibleCircle, node.identity);
+    const hitProps: Record<string, unknown> = {
+      className: node.hitClass,
+      cx: node.x,
+      cy: node.y,
+      r: POINT_HIT_RADIUS,
+      fill: 'transparent',
+      pointerEvents: 'all',
+      'data-dshmu-hit': 'true',
+      'data-dshmu-point-index': node.index,
+      'data-dshmu-series': node.seriesKey,
+      'data-dshmu-x': node.x,
+      'data-dshmu-y': node.y,
+      'data-dshmu-value': formatExact(node.value),
+      'aria-hidden': true,
+      onPointerEnter: (event: ChartPointerEventLike) => onPointEnter(event, ref),
+      onClick: (event: ChartPointerEventLike) => onPointClick(event, ref),
+    };
+    if (node.identity) Object.assign(hitProps, node.identity);
+    const gProps: Record<string, unknown> = {
+      key: node.key,
+      className: pointClassOf(ref, node.extraClass),
+      'data-dshmu-point': 'true',
+      'data-dshmu-point-index': node.index,
+      'data-dshmu-series': node.seriesKey,
+      'data-dshmu-key': node.seriesKey,
+      'data-dshmu-x': node.x,
+      'data-dshmu-y': node.y,
+      'data-dshmu-value': formatExact(node.value),
+      'data-dshmu-value-exact': formatExactGrouped(node.value),
+      'data-state': pointState,
+      role: 'button',
+      tabIndex: 0,
+      'aria-label': node.tooltip,
+      'aria-pressed': pointState === 'pinned',
+      'aria-describedby': describedByOf(ref),
+      onClick: (event: ChartPointerEventLike) => onPointClick(event, ref),
+      onPointerEnter: (event: ChartPointerEventLike) => onPointEnter(event, ref),
+      onFocus: () => onPointFocus(ref),
+      onBlur: () => onPointBlur(ref),
+      onKeyDown: (event: ChartPointerEventLike) => onPointKeyDown(event, ref),
+    };
+    if (node.identity) Object.assign(gProps, node.identity);
+    return createElement('g', gProps,
+    createElement('circle', {
+      className: node.haloClass,
+      cx: node.x,
+      cy: node.y,
+      r: POINT_HALO_RADIUS,
+      fill: node.color,
+      fillOpacity: active ? 0.18 : 0,
+      stroke: node.color,
+      strokeOpacity: active ? 0.55 : 0,
+      strokeWidth: 1.5,
+      opacity: active ? 1 : 0,
+      'aria-hidden': true,
+    }),
+    createElement('circle', visibleCircle, createElement('title', null, node.tooltip)),
+    createElement('circle', hitProps));
+  };
 
   const refForTarget = (target: PointHitTarget): PointRef => ({
     seriesKey: target.seriesKey,
@@ -5705,7 +7794,47 @@ function UsageChart(props: UsageChartProps) {
       style: { background: series.color, color: series.color },
     }),
     createElement('span', { className: 'dshmu-legend-label' }, seriesLabel(series, t)))),
+    /*
+     * 0.2.13：总量线的图例条目。它不是一个 ChartSeries（不进 model.series、不参与
+     * allHidden 的「模型」判定、也不在按序列收集的那份热区列表里 —— 0.2.15 起它的点
+     * 由 collectPointHitTargets 的第三个参数单独追加），但它是这一行里第 N+1 个开关：
+     * aria-pressed 表示「这条线画不画」，无障碍名一次性交代口径——本页逐桶求和、
+     * 已知合计、多少个桶含未知（不完整）、多少个桶全未知（断开）。
+     */
+    totalDrawable ? createElement('button', {
+      key: TOTAL_SERIES_KEY,
+      type: 'button',
+      className: 'dshmu-legend-item dshmu-legend-total',
+      'data-dshmu-total': 'true',
+      'aria-pressed': !totalHidden,
+      title: t('chart.totalTip'),
+      'aria-label': t('chart.totalAria', {
+        sum: formatExactGrouped(totalKnownSum),
+        partial: model.total.partialCount,
+        broken: model.total.unknownCount,
+      }),
+      onClick: () => toggle(TOTAL_SERIES_KEY),
+    },
+    createElement('span', {
+      className: 'dshmu-swatch',
+      'aria-hidden': true,
+      // 0.2.16：与普通图例项同一个取值来源 —— 这条序列自己的 color（现在是常规 12 色板的一支）。
+      style: { background: model.total.color, color: model.total.color },
+    }),
+    createElement('span', { className: 'dshmu-legend-label' }, t('chart.totalSeries'))) : null,
   );
+
+  /*
+   * 0.2.13：部分未知的那些年份/小时/日桶，总量只是「已知下界」。
+   * 这句话必须看得见（不只是 aria-label），否则折线的高度会被读成确定的数。
+   * 只在图例真的出现（有模型序列）且有桶混入未知时出现；它不改变任何数值。
+   */
+  const totalNote = totalDrawable && model.series.length > 0 && model.total.partialCount > 0
+    ? createElement('div', {
+      className: 'dshmu-total-note',
+      'data-dshmu-total-partial': String(model.total.partialCount),
+    }, t('chart.totalPartial', { count: model.total.partialCount }))
+    : null;
 
   const yTickNodes = model.y.ticks.map((tick) => createElement('g', { key: 'y' + tick },
     createElement('line', {
@@ -5757,6 +7886,32 @@ function UsageChart(props: UsageChartProps) {
   });
 
   const seriesNodes: unknown[] = [];
+  /*
+   * 0.2.13：总量线画在最底层（模型圆点/光环保持在它之上，命中与 Tab 顺序不受影响）。
+   * 与模型线共用同一套 x/y 换算和同一个 splitSeriesValues：整桶未知的点就是 null，
+   * 于是它天然在那里断开成两段；「有桶但没有任何上报」是 0，照样连着画。
+   * 0.2.15 起这条线不再是「只有线」：它的每个有值桶都配一个与模型点同权的节点
+   * （见下面 buildPointNode 的第二段调用）。线本身仍然 pointer-events:none，
+   * 命中一律走总量点自己的热区。
+   * 0.2.16：写法也与模型线对齐 —— 颜色走 `stroke` **属性**（不再是 inline `style.stroke`），
+   * 线宽不再单独加粗，二者都只由 .dshmu-series-line 决定；身份仍留 `dshmu-total-line`
+   * 类与 data-dshmu-total，供用例把这条线从一堆线里挑出来。
+   */
+  if (totalVisible) {
+    splitSeriesValues(model.total.values).forEach((segment, segmentIndex) => {
+      if (segment.length < 2) return;
+      const d = segment.map((item, itemIndex) =>
+        (itemIndex === 0 ? 'M' : 'L') + model.x[item.index] + ' ' + yFor(item.value)).join(' ');
+      seriesNodes.push(createElement('path', {
+        key: 'total-line-' + segmentIndex,
+        className: 'dshmu-series-line dshmu-total-line',
+        'data-dshmu-total': 'true',
+        d,
+        stroke: model.total.color,
+        'aria-hidden': true,
+      }));
+    });
+  }
   visibleSeries.forEach((series) => {
     const segments = splitSeriesValues(series.values);
     segments.forEach((segment, segmentIndex) => {
@@ -5772,93 +7927,88 @@ function UsageChart(props: UsageChartProps) {
         }));
       }
       segment.forEach((item) => {
-        const value = item.value;
-        const x = model.x[item.index];
-        const y = yFor(value);
-        const point = timeline.points[item.index];
-        const tooltip = pointTooltipText(series, point, value, timeline.unit, t, tz);
-        const ref: PointRef = { seriesKey: series.key, index: item.index, timeline };
-        const pointState = pinnedRef && samePointRef(pinnedRef, ref)
-          ? 'pinned'
-          : focusedRef && samePointRef(focusedRef, ref)
-            ? 'focused'
-            : hoverRef && samePointRef(hoverRef, ref)
-              ? 'hover'
-              : 'idle';
-        const active = pointState !== 'idle';
-        const className = 'dshmu-point-node'
-          + (pointState === 'pinned' ? ' is-pinned' : '')
-          + (pointState === 'focused' ? ' is-focus' : '')
-          + (pointState === 'hover' ? ' is-hover' : '');
-        const describesTooltip = activeRef !== null && samePointRef(activeRef, ref)
-          && (pointState === 'pinned' || pointState === 'focused');
-        seriesNodes.push(createElement('g', {
+        // 确认 0 的缺席顶点只走线：不画圆点、不建热区、不建 tooltip、不进 Tab 顺序。
+        if (item.synthetic === true) return;
+        seriesNodes.push(buildPointNode({
           key: 'point-' + series.key + '-' + item.index,
-          className,
-          'data-dshmu-point': 'true',
-          'data-dshmu-point-index': item.index,
-          'data-dshmu-series': series.key,
-          'data-dshmu-key': series.key,
-          'data-dshmu-x': x,
-          'data-dshmu-y': y,
-          'data-dshmu-value': formatExact(value),
-          'data-dshmu-value-exact': formatExactGrouped(value),
-          'data-state': pointState,
-          role: 'button',
-          tabIndex: 0,
-          'aria-label': tooltip,
-          'aria-pressed': pointState === 'pinned',
-          'aria-describedby': describesTooltip ? TOOLTIP_ID : undefined,
-          onClick: (event: ChartPointerEventLike) => onPointClick(event, ref),
-          onPointerEnter: (event: ChartPointerEventLike) => onPointEnter(event, ref),
-          onFocus: () => onPointFocus(ref),
-          onBlur: () => onPointBlur(ref),
-          onKeyDown: (event: ChartPointerEventLike) => onPointKeyDown(event, ref),
-        },
-        createElement('circle', {
-          className: 'dshmu-point-halo',
-          cx: x,
-          cy: y,
-          r: POINT_HALO_RADIUS,
-          fill: series.color,
-          fillOpacity: active ? 0.18 : 0,
-          stroke: series.color,
-          strokeOpacity: active ? 0.55 : 0,
-          strokeWidth: 1.5,
-          opacity: active ? 1 : 0,
-          'aria-hidden': true,
-        }),
-        createElement('circle', {
-          className: 'dshmu-point',
-          cx: x,
-          cy: y,
-          r: POINT_RADIUS,
-          fill: series.color,
-          'data-dshmu-visible': 'true',
-          'aria-label': tooltip,
-        }, createElement('title', null, tooltip)),
-        createElement('circle', {
-          className: 'dshmu-hit',
-          cx: x,
-          cy: y,
-          r: POINT_HIT_RADIUS,
-          fill: 'transparent',
-          pointerEvents: 'all',
-          'data-dshmu-hit': 'true',
-          'data-dshmu-point-index': item.index,
-          'data-dshmu-series': series.key,
-          'data-dshmu-x': x,
-          'data-dshmu-y': y,
-          'data-dshmu-value': formatExact(value),
-          'aria-hidden': true,
-          onPointerEnter: (event: ChartPointerEventLike) => onPointEnter(event, ref),
-          onClick: (event: ChartPointerEventLike) => onPointClick(event, ref),
-        })));
+          extraClass: '',
+          seriesKey: series.key,
+          index: item.index,
+          x: model.x[item.index],
+          y: yFor(item.value),
+          value: item.value,
+          color: series.color,
+          tooltip: pointTooltipText(series, timeline.points[item.index], item.value, timeline.unit, t, tz),
+          visibleClass: 'dshmu-point',
+          visibleRadius: POINT_RADIUS,
+          visibleFill: series.color,
+          visibleStroke: null,
+          haloClass: 'dshmu-point-halo',
+          hitClass: 'dshmu-hit',
+          identity: null,
+        }));
       });
     });
   });
+  /*
+   * 0.2.15：总量点，和上面的模型点走同一个 buildPointNode —— 同一个 halo/可见点/热区三件套、
+   * 同一个 role=button + tabIndex=0、同一套 hover/focus/pin/Enter/Space/Esc、同一份
+   * 「名称 · 时间 · 三位分组精确值 tokens」。只有三处刻意的差别：
+   *   1) 身份：data-dshmu-total="true" 与 dshmu-total-point，用来区分样式与测试选择器；
+   *   2) 形状：曾经是一枚空心环 —— **0.2.16 起这一条取消**，总量点与模型点在几何与涂装上
+   *      完全同构（实心、r = POINT_RADIUS、fill = 序列色、不加任何专属描边），
+   *      差别只剩下面 1) 的身份属性与 3) 的文案；
+   *   3) 文案：含未知上报的桶多一句 chart.totalPointPartial（数值只是下界）。
+   * 它排在模型节点**之后**追加：Tab 顺序里总量点是最后一条序列，
+   * 而 pointNodes(...)[0] 之类既有的「第一个普通点」语义保持不变。
+   * 未知桶（null）由 splitSeriesValues 天然断开，画不出点；真实 0 照旧画点；
+   * synthetic（跨度补零）永远不是点 —— 总量序列本身没有 undefined，这条守卫只是让
+   * 两个序列共用同一条规则；一条上报都没有的空桶（`reported === false`）同样不是点，
+   * 只有「报了 0」的桶才是真实 0（见 totalBucketIsNode）。
+   */
+  if (totalVisible) {
+    const totalIdentity = { 'data-dshmu-total': 'true' };
+    splitSeriesValues(model.total.values).forEach((segment) => {
+      segment.forEach((item) => {
+        if (item.synthetic === true) return;
+        // 0.2.15：没有一条上报的空桶（数值 0）只走线，不建可查询的节点；
+        // 「报了 0」的桶是真实 0，照旧画点、照旧可点可聚焦。
+        if (!totalBucketIsNode(model.total, item.index)) return;
+        const point = timeline.points[item.index];
+        const partial = model.total.partial[item.index] === true;
+        seriesNodes.push(buildPointNode({
+          key: 'total-point-' + item.index,
+          extraClass: ' dshmu-total-node',
+          seriesKey: TOTAL_SERIES_KEY,
+          index: item.index,
+          x: model.x[item.index],
+          y: yFor(item.value),
+          value: item.value,
+          color: model.total.color,
+          tooltip: totalPointTooltipText(point, item.value, partial, timeline.unit, t, tz),
+          visibleClass: 'dshmu-point dshmu-total-point',
+          // 0.2.16：下面四个字段与上面的模型点**逐字同构** —— TOTAL_POINT_RADIUS 只是
+          // POINT_RADIUS 的别名（尺寸不再有第二档），fill 走序列色，专属描边传 null。
+          visibleRadius: TOTAL_POINT_RADIUS,
+          visibleFill: model.total.color,
+          visibleStroke: null,
+          // 光环与热区也各带一个总量身份类：`.dshmu-hit` / `.dshmu-point-halo` 仍然是第一个类，
+          // 任何按 token 匹配选择器的样式照旧命中，但「只数普通点」的精确等值匹配不会被总量点混进来。
+          haloClass: 'dshmu-point-halo dshmu-total-halo',
+          hitClass: 'dshmu-hit dshmu-total-hit',
+          identity: totalIdentity,
+        }));
+      });
+    });
+  }
 
-  const tooltipNode = activeRef && activeSeries && activePoint && activeValue !== null && activeBox
+  /*
+   * 0.2.15：tooltip 只有一份，模型点与总量点共用。activeTarget 解析失败（序列被隐藏、
+   * 总量图例关掉、翻页换了 timeline、桶变成未知）就没有 tooltip —— 不会有幽灵提示。
+   * 总量点额外多一个 `data-dshmu-total`，含未知的桶再带一句 chart.totalPointPartial，
+   * 数值仍然是 formatExactGrouped 的三位分组精确值（未知绝不显示成 0）。
+   */
+  const tooltipNode = activeRef && activeTarget && activeBox
     ? createElement('foreignObject', {
       className: 'dshmu-tooltip-foreign',
       x: activeBox.x,
@@ -5876,14 +8026,22 @@ function UsageChart(props: UsageChartProps) {
       'data-state': activeState,
       'data-dshmu-point-index': activeRef.index,
       'data-dshmu-series': activeRef.seriesKey,
-      'data-dshmu-value-exact': formatExactGrouped(activeValue),
-      title: activeTooltipText,
+      'data-dshmu-total': activeTarget.isTotal ? 'true' : undefined,
+      'data-dshmu-total-partial': activeTarget.partial ? 'true' : undefined,
+      'data-dshmu-value-exact': formatExactGrouped(activeTarget.value),
+      title: activeTarget.tooltipText,
     },
-    createElement('span', { className: 'dshmu-tooltip-series' }, seriesLabel(activeSeries, t)),
+    createElement('span', { className: 'dshmu-tooltip-series' }, activeTarget.label),
     createElement('span', { className: 'dshmu-tooltip-time' },
-      formatTickTitle(activePoint.start, timeline.unit, tz)),
+      formatTickTitle(activeTarget.point.start, timeline.unit, tz)),
     createElement('span', { className: 'dshmu-tooltip-value' },
-      formatExactGrouped(activeValue) + UI_CONTRACT.tooltipSuffix)))
+      formatExactGrouped(activeTarget.value) + UI_CONTRACT.tooltipSuffix),
+    activeTarget.partial
+      ? createElement('span', {
+        className: 'dshmu-tooltip-note',
+        'data-dshmu-total-partial': 'true',
+      }, t('chart.totalPointPartial'))
+      : null))
     : null;
 
   const chartAria = t('chart.aria', {
@@ -5980,10 +8138,16 @@ function UsageChart(props: UsageChartProps) {
             t('cell.unknownPart', { count: summary.unknownRequests }))
           : null)),
     model.series.length > 0 ? legend : null,
+    totalNote,
     timeline.points.length === 0
       ? createElement('div', { className: 'dshmu-chart-empty' }, t('chart.empty'))
       : allHidden
-        ? createElement('div', { className: 'dshmu-chart-empty' }, t('chart.allHidden'))
+        ? (totalVisible
+          // 0.2.13：模型全隐藏、总量线仍独立可见 —— 画布照常渲染，只把一句提示
+          // 放在图上方；「已隐藏全部图例」那条空态留给总量线也被隐藏的情况。
+          ? createElement('div', { className: 'dshmu-chart-frame' },
+            createElement('div', { className: 'dshmu-hidden-hint' }, t('chart.modelsHidden')), svg)
+          : createElement('div', { className: 'dshmu-chart-empty' }, t('chart.allHidden')))
         : !hasKnown
           ? createElement('div', { className: 'dshmu-chart-empty' }, t('chart.allUnknown'))
           : createElement('div', { className: 'dshmu-chart-frame' }, svg),
@@ -6126,6 +8290,7 @@ const RUN_KIND_KEYS: Record<string, string> = {
   dir: 'update.runKindDir',
   archive: 'update.runKindArchive',
   remote: 'update.runKindRemote',
+  repo: 'update.runKindRepo',
   invalid: 'update.sourceKindArchive',
 };
 
@@ -6392,6 +8557,7 @@ const ROW_ORIGIN_KEYS: Record<DisplayVersionRow['origin'], string> = {
   dir: 'update.rowOriginDir',
   archive: 'update.rowOriginLocal',
   remote: 'update.rowOriginRemote',
+  repo: 'update.rowOriginRepo',
 };
 
 /**
@@ -6400,6 +8566,11 @@ const ROW_ORIGIN_KEYS: Record<DisplayVersionRow['origin'], string> = {
  * 全部逐字来自 Host 已消毒的数据，页面不拼 spec、不自造行。
  * 三个空态各自独立：零来源（提示先添加）、有来源但没检查过、检查后没有可校验的行。
  * 「重新读取版本列表」按钮随隐式扫描一起删除：这里没有第二处能触发读取的地方。
+ * 0.2.13：同一张表里加上 GitHub Releases 的列表行 —— 它们没有 spec，因此
+ * · 状态那格额外带软标签（预览版/草稿），
+ * · 不可安装/不比当前新的那一格不放任何控件，只放 Host 给的那几条原因，
+ * · 表下面按仓库来源各挂一块「续读」区：只有 Host 给了可验证的下一页才有「加载更多」，
+ *   并且它只在用户点击时才发那一笔 POST；页码是整数，客户端从不存 URL。
  */
 function LocalVersionsList(props: {
   t: Translate;
@@ -6413,7 +8584,10 @@ function LocalVersionsList(props: {
   const metaVersion = info !== null && isSemver(info.currentVersion) ? info.currentVersion : '';
   const currentVersion = metaVersion !== '' ? metaVersion : (run === null ? '' : run.reference);
   const knownReference = currentVersion !== '' && STRICT_SEMVER_RE.test(currentVersion);
-  const rows = buildDisplayRows(run, currentVersion);
+  // 0.2.13：显示上限只有这一处，并且把被界面藏掉的行数还回来（历史可读性是 Host 分页的事）。
+  const budget = displayRowBudget(run, currentVersion);
+  const rows = budget.rows;
+  const listings = run === null || run.listings === undefined ? [] : run.listings;
   const phase = state.phase;
   const busyInstall = phase === 'installing' || phase === 'cancelling';
   const sourceCount = state.sources.items.length;
@@ -6467,6 +8641,14 @@ function LocalVersionsList(props: {
         'data-dshmu-versions-dropped': String(run.dropped),
       }, t('update.versionsDropped', { count: run.dropped })));
     }
+    if (budget.hidden > 0) {
+      // 0.2.13：界面显示上限 ≠ 没有这些版本。说还欠多少行，而不是假装列表到此为止。
+      lines.push(createElement('p', {
+        className: 'dshmu-update-note',
+        role: 'status',
+        'data-dshmu-rows-hidden': String(budget.hidden),
+      }, t('update.rowsHidden', { count: budget.hidden, max: VERSIONS_MAX_ROWS })));
+    }
     if (rows.length === 0) {
       block('no-results', 'update.versionsEmpty');
     } else {
@@ -6482,11 +8664,35 @@ function LocalVersionsList(props: {
           createElement('th', { scope: 'col', className: 'dshmu-update-action' }, t('update.colAction')))),
         createElement('tbody', null, rows.map((row) => {
           const entry = row.entry;
-          const selected = state.selectedPath !== null && state.selectedPath === row.path;
+          const release = row.release;
+          const isRelease = release !== null;
+          const selected = !isRelease && entry !== null
+            && state.selectedPath !== null && state.selectedPath === row.path;
           const inFlow = selected && (phase === 'checking' || phase === 'confirm' || phase === 'installing');
-          const fromDir = row.origin === 'dir';
-          let action: ReturnType<typeof createElement>;
-          if (row.state === 'current') {
+          const fromDir = !isRelease && row.origin === 'dir';
+          let action: ReturnType<typeof createElement> | null = null;
+          if (isRelease && release !== null) {
+            // 0.2.13：仓库列表行永远没有 spec —— 安装入口只给「Host 说可安装 + 客户端 hard 码闸
+            // 通过 + 确实比正在运行的版本新」的那一格，并且它先走一次 release-preview 再谈确认。
+            if (row.installable && entry === null) {
+              action = createElement('button', {
+                type: 'button',
+                className: 'dshmu-refresh dshmu-update-install',
+                'data-dshmu-install-status': 'newer',
+                'data-dshmu-install-origin': 'repo',
+                'data-dshmu-install-channel': 'release-preview',
+                'data-dshmu-install-target': release.tag,
+                'data-dshmu-source-value': row.sourceValue,
+                'aria-haspopup': 'dialog',
+                disabled: busyInstall || inFlow,
+                title: t('update.installReleaseTip', { repo: release.sourceValue, tag: release.tag }),
+                onClick: () => { void controller.installRelease(release); },
+              }, t('update.installAction'));
+            } else {
+              // 不可安装 / 不比当前新：这一格什么都没有，只有那一行原因短句。
+              action = null;
+            }
+          } else if (entry !== null && row.state === 'current') {
             // 正在运行的那一版：唯一入口仍在，但它被禁用，也没有 onClick。
             action = createElement('button', {
               type: 'button',
@@ -6497,7 +8703,7 @@ function LocalVersionsList(props: {
               disabled: true,
               title: t('update.installCurrentTip', { version: row.version }),
             }, t('update.installAction'));
-          } else if (row.state === 'unknown') {
+          } else if (entry === null || row.state === 'unknown') {
             // 没有运行版本可参照，无从判定新旧：宁可禁用，什么都不做。
             action = createElement('button', {
               type: 'button',
@@ -6552,6 +8758,10 @@ function LocalVersionsList(props: {
               onClick: () => { controller.installMerged(entry); },
             }, t('update.installAction'));
           }
+          const statusLabel = t(DISPLAY_VERSION_STATUS_KEYS[row.state]);
+          const soft = release !== null ? releaseSoftLabels(release, t) : [];
+          const blocked = release !== null && row.installable !== true;
+          const reasons = release !== null ? releaseReasonText(release.reasons, t) : '';
           return createElement('tr', {
             key: row.key,
             className: selected ? 'dshmu-update-version-row is-selected' : 'dshmu-update-version-row',
@@ -6560,17 +8770,46 @@ function LocalVersionsList(props: {
             'data-dshmu-origin': row.origin,
             'data-dshmu-source-value': row.sourceValue,
             'data-dshmu-selected': selected ? 'true' : 'false',
+            ...(release === null ? {} : {
+              'data-dshmu-release-tag': release.tag,
+              'data-dshmu-release-installable': release.installable ? 'true' : 'false',
+              'data-dshmu-release-row-installable': row.installable ? 'true' : 'false',
+              'data-dshmu-release-prerelease': release.prerelease ? 'true' : 'false',
+              'data-dshmu-release-draft': release.draft ? 'true' : 'false',
+              'data-dshmu-release-reasons': release.reasons.join(','),
+            }),
           },
             createElement('td', { className: 'dshmu-update-version' }, row.version),
             createElement('td', {
               className: 'dshmu-update-flag',
               'data-dshmu-status': row.state,
-            }, t(DISPLAY_VERSION_STATUS_KEYS[row.state])),
+            }, statusLabel, ...(soft.length > 0
+              ? [createElement('span', {
+                key: 'soft',
+                className: 'dshmu-release-soft',
+                'data-dshmu-release-soft': soft.join(','),
+              }, ' · ' + soft.join(' · '))]
+              : [])),
             createElement('td', {
               className: 'dshmu-update-file',
-              title: t(ROW_ORIGIN_KEYS[row.origin]),
+              title: blocked && reasons !== ''
+                ? t(ROW_ORIGIN_KEYS[row.origin]) + ' — ' + reasons
+                : t(ROW_ORIGIN_KEYS[row.origin]),
             }, row.path),
-            createElement('td', { className: 'dshmu-update-action' }, action));
+            createElement('td', {
+              // 只有「原因短句」这种文字格才允许换行；按钮那一格保持原来的窄列语义。
+              className: action === null
+                ? 'dshmu-update-action dshmu-update-action--text' : 'dshmu-update-action',
+            }, action === null
+              ? createElement('span', {
+                className: 'dshmu-release-blocked',
+                'data-dshmu-release-blocked': 'true',
+                title: reasons === '' ? t('update.releaseBlocked') : reasons,
+              }, t('update.releaseBlocked'), reasons === '' ? null
+                : createElement('span', {
+                  key: 'reasons', className: 'dshmu-release-reasons',
+                }, ' · ' + reasons))
+              : action));
         }))));
       // 行数在表格外再播报一次：读屏用户不必数行。
       lines.push(createElement('p', {
@@ -6578,6 +8817,74 @@ function LocalVersionsList(props: {
         role: 'status',
         'data-dshmu-rows-count': String(rows.length),
       }, t('update.rowsCount', { count: rows.length })));
+    }
+
+    // 0.2.13：分页续读 —— 一条仓库来源一块，只在 Host 给了可验证的下一页时出现。
+    // 客户端从不保存 Host 回显的任何 URL，这里也只有整数页码；不自动点、不自动读。
+    for (let index = 0; index < listings.length; index += 1) {
+      const listing = listings[index];
+      const canMore = controller.canLoadMore(listing.repo);
+      lines.push(createElement('div', {
+        className: 'dshmu-release-more',
+        role: 'group',
+        'aria-label': t('update.releaseMoreAria', { repo: listing.repo }),
+        'data-dshmu-release-repo': listing.repo,
+        'data-dshmu-release-loaded': String(listing.loadedPages.length),
+        'data-dshmu-release-pages': String(listing.maxPages),
+        'data-dshmu-release-pagination': listing.pagination,
+        'data-dshmu-release-next': listing.next === null ? '' : String(listing.next),
+      },
+        createElement('p', {
+          className: 'dshmu-update-note',
+          role: 'status',
+          'data-dshmu-release-progress': listing.status,
+        }, listing.status === 'loading'
+          ? t('update.releaseLoading', { repo: listing.repo, page: listing.next === null ? 0 : listing.next })
+          : t('update.releaseLoaded', {
+            repo: listing.repo,
+            pages: String(listing.loadedPages.length),
+            rows: String(listing.rows.length),
+          })),
+        ...(listing.status === 'error' && listing.error !== null
+          ? [createElement('p', {
+            key: 'err',
+            className: 'dshmu-update-error',
+            role: 'alert',
+            'data-dshmu-release-error': listing.error.code,
+          }, releaseFailureText(listing.error, t))]
+          : []),
+        ...(listing.next === null
+          ? [createElement('p', {
+            key: 'end',
+            className: 'dshmu-update-note',
+            role: 'status',
+            'data-dshmu-release-end': releaseEndState(listing),
+            'data-dshmu-release-last-page': String(listing.loadedPages.length > 0
+              ? Math.max.apply(null, listing.loadedPages) : 0),
+          }, releaseEndText(listing, t))]
+          : [createElement('button', {
+            key: 'more',
+            type: 'button',
+            className: 'dshmu-refresh dshmu-release-load-more',
+            'data-dshmu-release-action': 'load-more',
+            'data-dshmu-release-value': listing.repo,
+            'data-dshmu-release-page': String(listing.next),
+            disabled: busyInstall || canMore !== true,
+            onClick: () => { void controller.loadMoreReleases(listing.repo); },
+          }, t('update.loadMore', { repo: listing.repo, page: String(listing.next) }))]),
+        ...(listing.rate !== null
+          ? [createElement('p', {
+            key: 'rate',
+            className: 'dshmu-update-note',
+            role: 'status',
+            'data-dshmu-release-rate': 'true',
+            'data-dshmu-release-remaining': listing.rate.remaining === null ? '' : String(listing.rate.remaining),
+            'data-dshmu-release-limit': listing.rate.limit === null ? '' : String(listing.rate.limit),
+          }, t('update.releaseRateInfo', {
+            remaining: listing.rate.remaining === null ? '?' : String(listing.rate.remaining),
+            limit: listing.rate.limit === null ? '?' : String(listing.rate.limit),
+          }))]
+          : [])));
     }
   }
 
@@ -6587,10 +8894,11 @@ function LocalVersionsList(props: {
     'aria-label': t('update.versionsTitle'),
     'data-dshmu-versions-state': run === null ? 'idle' : run.status,
     'data-dshmu-versions-rows': String(rows.length),
+    'data-dshmu-versions-hidden': String(budget.hidden),
+    'data-dshmu-releases-listings': String(listings.length),
     'data-dshmu-sources-count': String(sourceCount),
   }, lines);
 }
-
 /** 弹窗容器只需要这三项能力（真实 DOM 或测试里的替身都满足）。 */
 interface DialogSurfaceLike {
   focus?: () => void;
@@ -6687,6 +8995,11 @@ function dialogKeydown(
  * - Esc 只在 canClose 时关闭这一层，主弹窗保持挂载（列表滚动位置与行都不重建）；
  * - Tab 在子弹窗内圈定；点到自己的遮罩只关这一层；
  * - 遮罩 z-index 高于主弹窗（见 STYLE_TEXT），主弹窗在子弹窗打开期间被 inert。
+ * 0.2.13 两处扩展（都为「本地浏览」那第三层服务）：
+ * - `descId` 可以省略：说明段落被删掉之后不留悬空的 aria-describedby（与 0.2.11
+ *   处理主弹窗说明块的做法同一口径）；
+ * - `inactive`：这一层之上还叠了一层时，自己跟着 inert —— 键盘与遮罩都不再参与，
+ *   但内容保持挂载（已填的草稿、已列出的那一页都在）。
  */
 function SubDialogSurface(props: {
   t: Translate;
@@ -6694,7 +9007,8 @@ function SubDialogSurface(props: {
   layer: SubDialogKind;
   titleId: string;
   titleText: string;
-  descId: string;
+  descId?: string | null;
+  inactive?: boolean;
   canClose: boolean;
   onClose: () => void;
   children: Array<ReturnType<typeof createElement> | null>;
@@ -6729,13 +9043,16 @@ function SubDialogSurface(props: {
     if (!props.canClose) return;
     props.onClose();
   };
+  const inactive = props.inactive === true;
 
   return createElement('div', {
     className: 'dshmu-subdialog-backdrop',
     'data-dshmu-subdialog-state': props.canClose ? 'open' : 'open-busy',
     'data-dshmu-subdialog-layer': props.layer,
+    'data-dshmu-subdialog-inactive': inactive ? 'true' : 'false',
     onMouseDown: (event: { target?: unknown } | null) => {
       // 只有点在自己这层的遮罩本身（而不是内容）上才关闭；背景那层的遮罩碰不到。
+      if (inactive) return;
       if (!event || event.target !== dialogRef.current) return;
       attemptClose();
     },
@@ -6752,10 +9069,13 @@ function SubDialogSurface(props: {
     role: 'dialog',
     'aria-modal': true,
     'aria-labelledby': props.titleId,
-    'aria-describedby': props.descId,
+    // 0.2.13：没有说明段落就不挂 aria-describedby（悬空引用比少一个引用更糟）。
+    ...(props.descId ? { 'aria-describedby': props.descId } : {}),
     tabIndex: -1,
     'data-dshmu-subdialog': props.layer,
+    ...(inactive ? { inert: '', 'data-dshmu-dialog-inactive': 'true' } : {}),
     onKeyDown: (event: DialogKeyDownLike) => {
+      if (inactive) return;
       dialogKeydown(event, dialogRef.current, props.canClose, attemptClose);
     },
   },
@@ -6766,19 +9086,28 @@ function SubDialogSurface(props: {
         className: 'dshmu-update-close dshmu-subdialog-close',
         'data-dshmu-subdialog-action': 'close',
         'aria-label': t('update.subdialogCloseTip'),
-        disabled: !props.canClose,
+        disabled: !props.canClose || inactive,
         onClick: () => attemptClose(),
       }, '×')),
     props.children));
 }
 
+/** 0.2.13：宿主机归档路径的展示用文件名（只截最后一段，不拼、不解析、不访问文件系统）。 */
+function archiveBaseName(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash === -1 ? path : path.slice(slash + 1);
+}
+
 /**
- * 0.2.11：来源管理子弹窗 —— 每行一条已保存地址（目录 / 归档 / 远程），
- * 行右侧一个「编辑」＋一个「删除」，下面一个紧凑输入框 + 「添加」。
- * add/edit/delete/open/close 全部零网络：只碰内存状态与 localStorage，
- * 绝不发请求、绝不排定时器、绝不碰磁盘上的文件。
- * Host 元数据里的 allowedRoots 只作为**建议**出现：必须用户点「添加这个目录」
- * 才会成为一行；本组件永不自动写入，也永不把没点过的目录塞给「检查」。
+ * 0.2.13：来源管理子弹窗 —— 每行一条已保存地址（目录 / 归档 / 远程 / GitHub 仓库），
+ * 行右侧一个「编辑」＋一个「删除」，下面一行「输入框 + 本地浏览 + 添加」。
+ *
+ * 按用户要求整块删掉三处说明性内容：顶部那段长说明、中间那组「宿主机允许目录」的内联清单、
+ * 底部那句删除说明。删完不留悬空引用：输入框的 aria-describedby 指向还在的那行短提示，
+ * 这一层不再挂 aria-describedby（与 0.2.11 处理主弹窗说明块同一口径）。界面只剩能点的东西。
+ *
+ * add/edit/delete/open/close 以及「本地浏览」这一层的开关本身全部零网络：只碰内存与 localStorage。
+ * 允许目录不再内联铺开 —— 要看目录里有什么，得在「本地浏览」那一层对某一条点「列出」（见 SourceBrowseDialog）。
  */
 function SourceManagerDialog(props: {
   t: Translate;
@@ -6788,15 +9117,16 @@ function SourceManagerDialog(props: {
   const { t, state, controller } = props;
   const sources = state.sources;
   const busy = state.phase === 'installing' || state.phase === 'cancelling';
-  const [draft, setDraft] = useState('');
+  // 0.2.13：草稿住在控制器状态里，唯一的原因是叠在上面的选择层要能把它回填一次。
+  const draft = state.draft;
   const [editing, setEditing] = useState('');
   const editingIndex = state.editingSource;
+  const browseOpen = state.subdialog === 'browse';
 
   const submit = (): void => {
     if (busy) return;
-    const failure = controller.addSource(draft);
-    // 只有真正收下这条地址才清空输入框；被拒绝时保留原文，方便用户改。
-    if (failure === null) setDraft('');
+    // 收下了才清空（清空在 controller.addSource 里做）；被拒时草稿原文留着方便改。
+    controller.addSource(draft);
   };
   const saveEdit = (index: number): void => {
     if (busy) return;
@@ -6804,12 +9134,6 @@ function SourceManagerDialog(props: {
   };
 
   const body: Array<ReturnType<typeof createElement> | null> = [];
-  body.push(createElement('p', {
-    id: SOURCE_MANAGER_DESC_ID,
-    className: 'dshmu-update-hint',
-    'data-dshmu-source-storage-key': SOURCE_STORAGE_KEY,
-    'data-dshmu-source-max': String(SOURCE_MAX_ITEMS),
-  }, t('update.sourcesDesc', { key: SOURCE_STORAGE_KEY, max: SOURCE_MAX_ITEMS })));
 
   body.push(createElement('div', {
     className: 'dshmu-source-add',
@@ -6826,15 +9150,29 @@ function SourceManagerDialog(props: {
       disabled: busy,
       spellCheck: false,
       autoComplete: 'off',
-      'aria-describedby': SOURCE_MANAGER_DESC_ID,
+      'aria-describedby': UPDATE_HINT_ID,
+      'aria-expanded': browseOpen,
       'data-dshmu-source': 'draft',
-      onChange: (event: { currentTarget: { value: string } }) => setDraft(event.currentTarget.value),
+      onChange: (event: { currentTarget: { value: string } }) => controller.setDraft(event.currentTarget.value),
       onKeyDown: (event: { key?: string; preventDefault?: () => void }) => {
         if (event.key !== 'Enter' || busy) return;
         if (typeof event.preventDefault === 'function') event.preventDefault();
         submit();
       },
     }),
+    // 0.2.13：唯一的浏览入口，夹在输入框与「添加」之间。它只打开选择层，自己什么都不提交。
+    createElement('button', {
+      type: 'button',
+      className: 'dshmu-refresh dshmu-source-browse-btn',
+      'data-dshmu-source-action': 'browse',
+      'aria-haspopup': 'dialog',
+      'aria-expanded': browseOpen,
+      disabled: busy,
+      onClick: () => {
+        if (browseOpen) controller.closeBrowse();
+        else controller.openBrowse();
+      },
+    }, t('update.sourceBrowse')),
     createElement('button', {
       type: 'button',
       className: 'dshmu-refresh dshmu-source-add-btn',
@@ -6847,7 +9185,8 @@ function SourceManagerDialog(props: {
   const draftHintKey = draftKind === 'remote'
     ? 'update.sourceHintRemote'
     : draftKind === 'dir' ? 'update.sourceHintDir'
-      : draftKind === 'archive' ? 'update.sourceHintLocal' : 'update.sourceHint';
+      : draftKind === 'archive' ? 'update.sourceHintLocal'
+        : draftKind === 'repo' ? 'update.sourceHintRepo' : 'update.sourceHint';
   body.push(createElement('p', {
     id: UPDATE_HINT_ID,
     className: 'dshmu-update-hint dshmu-source-hint',
@@ -6873,7 +9212,8 @@ function SourceManagerDialog(props: {
       const item = sources.items[index];
       const kind = sourceKindOf(item);
       const kindKey = kind === 'dir' ? 'update.sourceKindDir'
-        : kind === 'remote' ? 'update.sourceKindRemote' : 'update.sourceKindArchive';
+        : kind === 'remote' ? 'update.sourceKindRemote'
+          : kind === 'repo' ? 'update.sourceKindRepo' : 'update.sourceKindArchive';
       const controls: Array<ReturnType<typeof createElement> | null> = [];
       if (editingIndex === index) {
         controls.push(createElement('input', {
@@ -6948,43 +9288,6 @@ function SourceManagerDialog(props: {
     }, rows));
   }
 
-  // 0.2.11：Host 允许的目录只作为建议出现；点了才 addSource 一次（仍然零网络：
-  // addSource 只写内存 + localStorage）。没点过的目录永不进列表、永不进「检查」。
-  const metaInfo = state.metadata === null || state.metadata === undefined
-    ? null : state.metadata.info;
-  if (metaInfo !== null && Array.isArray(metaInfo.allowedRoots) && metaInfo.allowedRoots.length > 0) {
-    const saved: Record<string, boolean> = {};
-    for (let index = 0; index < sources.items.length; index += 1) saved[sources.items[index]] = true;
-    const items: Array<ReturnType<typeof createElement>> = [];
-    for (let index = 0; index < metaInfo.allowedRoots.length; index += 1) {
-      const root = metaInfo.allowedRoots[index];
-      const already = saved[root.path] === true;
-      items.push(createElement('li', {
-        key: 'suggest:' + root.path,
-        className: 'dshmu-suggest-row',
-        'data-dshmu-source-suggest': root.path,
-        'data-dshmu-suggest-origin': root.origin,
-      },
-        createElement('span', { className: 'dshmu-source-value', title: root.path }, root.path),
-        createElement('span', { className: 'dshmu-suggest-origin' },
-          t('update.suggestOrigin.' + root.origin)),
-        createElement('button', {
-          type: 'button',
-          className: 'dshmu-refresh dshmu-suggest-add',
-          'data-dshmu-source-action': 'suggest-add',
-          'data-dshmu-source-value': root.path,
-          disabled: busy || already,
-          onClick: () => { controller.addSource(root.path); },
-        }, already ? t('update.suggestSaved') : t('update.suggestAdd'))));
-    }
-    body.push(createElement('div', {
-      className: 'dshmu-source-suggest',
-      'data-dshmu-source-block': 'suggest',
-    },
-      createElement('p', { className: 'dshmu-update-label' }, t('update.suggestTitle')),
-      createElement('ul', { className: 'dshmu-suggest-list', 'aria-label': t('update.suggestTitle') }, items)));
-  }
-
   body.push(createElement('p', {
     className: 'dshmu-update-note dshmu-source-count',
     'data-dshmu-source-count': String(sources.items.length),
@@ -7009,7 +9312,6 @@ function SourceManagerDialog(props: {
       'data-dshmu-source-available': 'false',
     }, t('update.sourcesVolatile')));
   }
-  body.push(createElement('p', { className: 'dshmu-update-note' }, t('update.sourcesStorageNote')));
   body.push(createElement('div', { className: 'dshmu-update-actions' },
     createElement('button', {
       type: 'button',
@@ -7024,9 +9326,188 @@ function SourceManagerDialog(props: {
     layer: 'sources',
     titleId: SOURCE_MANAGER_TITLE_ID,
     titleText: t('update.sourcesTitle'),
-    descId: SOURCE_MANAGER_DESC_ID,
+    // 0.2.13：顶部说明段落整块删除，这一层不再挂 aria-describedby（0.2.11 主弹窗同处理）。
+    inactive: browseOpen,
     canClose: !busy,
     onClose: () => controller.closeSources(),
+    children: body,
+  });
+}
+
+/**
+ * 0.2.13：「本地浏览」层 —— 在 DSH 宿主机上挑一条已经校验过的归档，
+ * 然后**只回填**进来源管理那个输入框；添加仍然是用户自己的那一次点击。
+ *
+ * 这一层的边界（与 Host 的显式发现口径一字对齐，没留任何「方便」的口子）：
+ * - 候选目录只来自不扫描的元数据 allowedRoots；界面上没有任意路径输入，也没有文件树；
+ * - 打开这一层零请求：不列目录、不 stat、不预取；
+ * - 只有对某一行点「列出」才发那一笔既有的 GET local-update/versions?dir=<该目录>；
+ *   一次一笔、迟到丢弃、不重试、不排定时器；不在 allowedRoots 里的路径在本地就被拒掉；
+ * - 列出的行是 Host 已经逐个校验过的本包归档（path/spec/name/version 全部来自 Host 回执）；
+ * - 「选用」= 只写草稿；这里永不 addSource、永不 preview、永不安装，也永不上传任何文件；
+ * - 关闭/Esc：草稿一字不改，焦点归还给打开它的「本地浏览」按钮。
+ */
+function SourceBrowseDialog(props: {
+  t: Translate;
+  state: LocalUpdateState;
+  controller: LocalUpdateController;
+}) {
+  const { t, state, controller } = props;
+  const busy = state.phase === 'installing' || state.phase === 'cancelling';
+  const browse = state.browse;
+  const metaInfo = state.metadata === null || state.metadata === undefined
+    ? null : state.metadata.info;
+  const roots = metaInfo !== null && Array.isArray(metaInfo.allowedRoots)
+    ? metaInfo.allowedRoots : [];
+
+  const body: Array<ReturnType<typeof createElement> | null> = [];
+  body.push(createElement('p', {
+    id: SOURCE_BROWSE_DESC_ID,
+    className: 'dshmu-update-hint',
+  }, t('update.browseDesc')));
+
+  if (roots.length === 0) {
+    // 没有允许的目录可列：这是 Host 的事实，不是本页的错误，更不是「扫一次就有了」。
+    const channel = state.metadata;
+    const unavailable = channel !== null && channel !== undefined && channel.status === 'error';
+    body.push(createElement('p', {
+      className: 'dshmu-update-empty dshmu-browse-empty',
+      role: 'status',
+      'data-dshmu-browse-roots': '0',
+      'data-dshmu-browse-metadata': unavailable ? 'error'
+        : (channel === null || channel === undefined ? 'none' : channel.status),
+    }, unavailable ? t('update.metadataUnavailable') : t('update.browseNoRoots')));
+  } else {
+    const items: Array<ReturnType<typeof createElement>> = [];
+    for (let index = 0; index < roots.length; index += 1) {
+      const root = roots[index];
+      const active = browse.root === root.path;
+      items.push(createElement('li', {
+        key: 'root:' + root.path,
+        className: 'dshmu-browse-row',
+        'data-dshmu-browse-root': root.path,
+        'data-dshmu-suggest-origin': root.origin,
+        'data-dshmu-browse-active': active ? 'true' : 'false',
+      },
+        createElement('span', { className: 'dshmu-source-value', title: root.path }, root.path),
+        createElement('span', { className: 'dshmu-suggest-origin' },
+          t('update.suggestOrigin.' + root.origin)),
+        createElement('button', {
+          type: 'button',
+          className: 'dshmu-refresh dshmu-browse-list',
+          'data-dshmu-browse-action': 'list',
+          'data-dshmu-browse-value': root.path,
+          disabled: busy || browse.status === 'loading',
+          'aria-label': t('update.browseListAria', { path: root.path }),
+          onClick: () => { controller.listBrowseRoot(root.path); },
+        }, t('update.browseList'))));
+    }
+    body.push(createElement('ul', {
+      className: 'dshmu-browse-roots',
+      'data-dshmu-browse-roots': String(roots.length),
+      'aria-label': t('update.browseRootsAria'),
+    }, items));
+  }
+
+  // 下面这一块只服务「刚点过列出的那一个目录」；没列过就彻底空着，不预先占任何数据。
+  if (browse.status !== 'idle' && browse.root !== '') {
+    body.push(createElement('p', {
+      className: 'dshmu-browse-target',
+      role: 'status',
+      'data-dshmu-browse-status': browse.status,
+      'data-dshmu-browse-dir': browse.root,
+    }, browse.status === 'loading'
+      ? t('update.browseLoading', { path: browse.root })
+      : t('update.browseListed', { path: browse.root })));
+    if (browse.status === 'error' && browse.error !== null) {
+      body.push(createElement('p', {
+        className: 'dshmu-update-error dshmu-browse-error',
+        role: 'alert',
+        'data-dshmu-browse-error': browse.error.code,
+      }, versionsErrorText(browse.error, t)));
+    }
+    if (browse.reason === 'disabled') {
+      body.push(createElement('p', {
+        className: 'dshmu-update-note dshmu-browse-disabled',
+        role: 'status',
+        'data-dshmu-browse-reason': 'disabled',
+      }, t('update.listFailedDisabled')));
+    }
+    if (browse.status === 'ready') {
+      if (browse.rows.length === 0) {
+        body.push(createElement('p', {
+          className: 'dshmu-update-empty dshmu-browse-none',
+          role: 'status',
+          'data-dshmu-browse-rows': '0',
+        }, t('update.browseNone')));
+      } else {
+        const rows: Array<ReturnType<typeof createElement>> = [];
+        for (let index = 0; index < browse.rows.length; index += 1) {
+          const row = browse.rows[index];
+          rows.push(createElement('li', {
+            key: 'archive:' + row.path,
+            className: 'dshmu-browse-file',
+            'data-dshmu-browse-file': row.path,
+            'data-dshmu-browse-version': row.version,
+          },
+            createElement('span', { className: 'dshmu-browse-file-name', title: row.path },
+              archiveBaseName(row.path)),
+            createElement('button', {
+              type: 'button',
+              className: 'dshmu-refresh dshmu-browse-choose',
+              'data-dshmu-browse-action': 'choose',
+              'data-dshmu-browse-value': row.path,
+              disabled: busy,
+              'aria-label': t('update.browseChooseAria', { path: row.path }),
+              onClick: () => { controller.useBrowseArchive(row.path); },
+            }, t('update.browseChoose'))));
+        }
+        body.push(createElement('ul', {
+          className: 'dshmu-browse-files',
+          'data-dshmu-browse-rows': String(browse.rows.length),
+          'aria-label': t('update.browseFilesAria'),
+        }, rows));
+      }
+      if (browse.truncated === true) {
+        body.push(createElement('p', {
+          className: 'dshmu-update-note',
+          role: 'status',
+          'data-dshmu-browse-truncated': 'true',
+        }, t('update.versionsTruncated')));
+      }
+      if (browse.dropped > 0) {
+        // 只报数量：被丢掉的原始内容绝不进 DOM。
+        body.push(createElement('p', {
+          className: 'dshmu-update-note',
+          role: 'status',
+          'data-dshmu-browse-dropped': String(browse.dropped),
+        }, t('update.versionsDropped', { count: browse.dropped })));
+      }
+      body.push(createElement('p', {
+        className: 'dshmu-update-hint dshmu-browse-fillnote',
+        role: 'status',
+        'data-dshmu-browse-fill': 'draft-only',
+      }, t('update.browseFillNote')));
+    }
+  }
+
+  body.push(createElement('div', { className: 'dshmu-update-actions' },
+    createElement('button', {
+      type: 'button',
+      className: 'dshmu-refresh dshmu-browse-cancel',
+      'data-dshmu-browse-action': 'cancel',
+      onClick: () => controller.closeBrowse(),
+    }, t('update.browseCancel'))));
+
+  return createElement(SubDialogSurface, {
+    t,
+    modalClass: 'dshmu-source-browse',
+    layer: 'browse',
+    titleId: SOURCE_BROWSE_TITLE_ID,
+    titleText: t('update.browseTitle'),
+    descId: SOURCE_BROWSE_DESC_ID,
+    canClose: !busy,
+    onClose: () => controller.closeBrowse(),
     children: body,
   });
 }
@@ -7046,14 +9527,33 @@ function UpdateConfirmDialog(props: {
   if (preview === null) return null;
   const busy = state.phase === 'installing' || state.phase === 'cancelling';
   const body: Array<ReturnType<typeof createElement> | null> = [];
+  // 0.2.13：仓库通道的确认区多两行身份（repo@tag 与校验和依据），仍然只显示 Host 的回执，
+  // 绝不回显用户输入的原始串，也绝不因为「确认」两个字之外再多做一次请求。
+  const repoSource = preview.origin === 'repo' && preview.repoSource !== undefined
+    ? preview.repoSource : null;
   body.push(createElement('div', {
     className: 'dshmu-update-preview',
-    'data-dshmu-origin': preview.origin === 'remote' ? 'remote' : 'local',
+    'data-dshmu-origin': preview.origin === 'remote' ? 'remote'
+      : (preview.origin === 'repo' ? 'repo' : 'local'),
+    ...(repoSource === null ? {} : { 'data-dshmu-repo-preview': repoSource.repo + '@' + repoSource.tag }),
   },
     createElement('dl', null,
       createElement('dt', null, t('update.name')), createElement('dd', null, preview.name),
       createElement('dt', null, t('update.version')), createElement('dd', null, preview.version),
-      createElement('dt', null, t('update.spec')), createElement('dd', { className: 'dshmu-update-spec' }, preview.spec)),
+      createElement('dt', null, t('update.spec')), createElement('dd', { className: 'dshmu-update-spec' }, preview.spec),
+      ...(repoSource === null ? [] : [
+        createElement('dt', { key: 'repo' }, t('update.confirmRepo')),
+        createElement('dd', { key: 'repoValue', className: 'dshmu-update-repo' },
+          repoSource.repo + '@' + repoSource.tag),
+        ...(preview.digest === undefined ? [] : [
+          createElement('dt', { key: 'digest' }, t('update.confirmDigest')),
+          createElement('dd', {
+            key: 'digestValue',
+            className: 'dshmu-update-digest',
+            'data-dshmu-digest-basis': preview.digest.basis,
+          }, preview.digest.computed + ' (' + preview.digest.basis + ')'),
+        ]),
+      ])),
     createElement('p', {
       id: SUBDIALOG_DESC_ID,
       className: 'dshmu-update-hint',
@@ -7242,8 +9742,13 @@ function LocalUpdateDialog(props: {
       body)),
   ];
 
-  if (state.subdialog === 'sources') {
+  // 0.2.13：'browse' 是叠在来源管理**之上**的一层，所以来源管理保持挂载（草稿、
+  // 已列出的那一页都在），只是随之 inert；其余三层各自独占顶层。
+  if (state.subdialog === 'sources' || state.subdialog === 'browse') {
     nodes.push(createElement(SourceManagerDialog, { key: 'sources', t, state, controller }));
+  }
+  if (state.subdialog === 'browse') {
+    nodes.push(createElement(SourceBrowseDialog, { key: 'browse', t, state, controller }));
   } else if (state.subdialog === 'confirm') {
     nodes.push(createElement(UpdateConfirmDialog, { key: 'confirm', t, state, controller }));
   } else if (state.subdialog === 'rollback') {
@@ -7255,6 +9760,8 @@ function LocalUpdateDialog(props: {
   return createElement('div', {
     className: 'dshmu-dialog-layer',
     'data-dshmu-dialog-layer': state.subdialog === null ? 'main' : state.subdialog,
+    // 0.2.13：来源管理 + 选择层同时在场时，这一处说真话（层容器是 display:contents，无副作用）。
+    'data-dshmu-dialog-stacked': state.subdialog === 'browse' ? 'true' : 'false',
   }, nodes);
 }
 
@@ -7726,7 +10233,9 @@ exports.__test = {
   SOURCE_STORE_MAX_TEXT,
   SOURCE_INPUT_ID,
   SOURCE_MANAGER_TITLE_ID,
-  SOURCE_MANAGER_DESC_ID,
+  // 0.2.13：来源管理的说明 id 随那段说明一起删除；新增选择层的两个 id。
+  SOURCE_BROWSE_TITLE_ID,
+  SOURCE_BROWSE_DESC_ID,
   SUBDIALOG_TITLE_ID,
   SUBDIALOG_DESC_ID,
   normalizeSourceLink,
@@ -7751,6 +10260,63 @@ exports.__test = {
   ROW_ORIGIN_KEYS,
   SourceRunStatus,
   SourceManagerDialog,
+  // ---- v0.2.13：本地浏览选择层 + GitHub 仓库来源（测试出口） ----
+  SourceBrowseDialog,
+  emptyBrowseState,
+  REMOTE_RELEASES_ENDPOINT,
+  REMOTE_RELEASE_PREVIEW_ENDPOINT,
+  REMOTE_RELEASES_REPO_FIELD,
+  REMOTE_RELEASES_PAGE_FIELD,
+  REMOTE_RELEASE_PREVIEW_TAG_FIELD,
+  GITHUB_REPO_SLUG_RE,
+  GITHUB_REPO_URL_RE,
+  GITHUB_REPO_BARE_RE,
+  REPO_SEGMENT_RE,
+  RELEASE_TAG_RE,
+  RELEASE_TAG_VERSION_RE,
+  RELEASE_PAGE_HARD_MAX,
+  RELEASE_ROWS_PER_SOURCE_MAX,
+  RELEASE_REASONS_MAX,
+  RELEASE_PAGINATION_SET,
+  RELEASE_DIGEST_BASIS_SET,
+  RELEASE_ASSET_NAME_RE,
+  RELEASE_REPO_MAX_LENGTH,
+  RELEASE_SOURCE_KIND,
+  RELEASE_SOURCE_HOST,
+  RELEASE_PREVIEW_HOST,
+  RELEASE_HARD_REASONS,
+  RELEASE_SOFT_REASONS,
+  RELEASES_ERROR_KEYS,
+  RELEASE_REASON_KEYS,
+  normalizeRepoSlug,
+  releaseTagVersionOf,
+  releaseRowInstallable,
+  releaseRowState,
+  releaseRowLabel,
+  releaseSoftLabels,
+  releaseReasonText,
+  releaseFailureText,
+  releaseFailureCode,
+  releaseFailure,
+  releaseText,
+  releaseCountOr,
+  releaseDigestOr,
+  parseReleaseAsset,
+  parseReleaseRow,
+  parseReleaseRate,
+  parseReleaseNext,
+  parseReleasesEnvelope,
+  parseRepoPreview,
+  fetchRemoteReleases,
+  fetchReleasePreview,
+  repoListingFromInfo,
+  mergeRepoListing,
+  findRepoListing,
+  replaceRepoListing,
+  repoListingCanLoadMore,
+  releaseInstallTarget,
+  archiveBaseName,
+  displayRowBudget,
   UpdateConfirmDialog,
   UpdateRollbackDialog,
   SubDialogSurface,
@@ -7798,6 +10364,7 @@ exports.__test = {
   POINT_RADIUS,
   POINT_HALO_RADIUS,
   POINT_HIT_RADIUS,
+  TOTAL_POINT_RADIUS,
   TOOLTIP_ID,
   UI_CONTRACT,
   DICTS,
@@ -7865,9 +10432,21 @@ exports.__test = {
   pointRefKey,
   samePointRef,
   pointTooltipText,
+  // ---- v0.2.15：总量点与模型点同权（测试出口） ----
+  pointTooltipLabelText,
+  totalPointTooltipText,
+  resolvePointTarget,
+  isTotalSeriesKey,
+  totalBucketIsNode,
   eventViewBoxPoint,
   tooltipBoxFor,
   splitSeriesValues,
+  // ---- v0.2.13：总量线与确认 0 走线（测试出口） ----
+  TOTAL_SERIES_KEY,
+  // 0.2.16：TOTAL_COLOR 已删除（总量线不再有专属中性色），改出口为常规色板 + 取色函数。
+  SERIES_COLORS,
+  totalSeriesColor,
+  buildTotalSeries,
   summarizeTimelinePage,
   seriesLabel,
   ModelUsagePanelIcon,

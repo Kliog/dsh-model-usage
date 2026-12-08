@@ -6,6 +6,9 @@
  * only how the selected window is cut — never a total, a row, or a dated window.
  *
  * Source: 0.2.8 host contract (month-segment / week grain).
+ * Route dispatch follows the 0.2.14 carrier contract: the summary route is registered
+ * `auth: 'required'` and receives the admitted owner Peer as its third argument, so every
+ * request here goes through the shared carrier adapter in ./route-harness.js.
  *
  * @module usage-host-v028/test/host/granularity
  */
@@ -15,6 +18,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+
+import { OWNER_PEER, REFUSALS, RouteFakeCtx, assertFenceRefused, assertRouteDeclaredProtected } from './route-harness.js'
 
 import {
   GRANULARITIES,
@@ -106,30 +111,9 @@ function sumAllPages(input) {
   return { totalTokens, routeBuckets: seen, starts, pageCount: first.pageCount }
 }
 
-/** Minimal fake of the Cordis context surface the plugin touches. */
-class FakeCtx {
-  constructor({ rejection = undefined } = {}) {
-    this.routes = []
-    this.rejection = rejection
-    this.logger = { warn: () => {} }
-    this.connection = { requestRejection: () => this.rejection }
-    this.webServer = {
-      register: (route) => {
-        this.routes.push(route)
-        return () => {}
-      },
-    }
-  }
-
-  on() {
-    return () => {}
-  }
-
-  effect(factory) {
-    factory()
-    return () => {}
-  }
-}
+// The shared 0.2.14 carrier adapter: it hands the handler a Peer and supplies no
+// authentication service for the plugin to consult.
+const FakeCtx = RouteFakeCtx
 
 /** Minimal fake of node:http ServerResponse. */
 class FakeRes {
@@ -151,7 +135,7 @@ class FakeRes {
 }
 
 /** Activate the plugin over a temporary data directory, optionally seeded. */
-async function activated({ state, lines } = {}) {
+async function activated({ peer = OWNER_PEER, state, lines } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'dsh-model-usage-v028-grain-'))
   if (state !== undefined) {
     await writeFile(join(dataDir, 'state.json'), `${JSON.stringify({ v: 1, ...state })}\n`)
@@ -159,21 +143,52 @@ async function activated({ state, lines } = {}) {
   if (lines !== undefined) {
     await writeFile(join(dataDir, 'usage.jsonl'), `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
   }
-  const ctx = new FakeCtx()
+  const ctx = new FakeCtx({ peer })
   await apply(ctx, { dataDir })
   return { ctx, dataDir, route: ctx.routes[0] }
 }
 
-/** Invoke the summary route with explicit query parameters. */
-async function request(route, params) {
+/** Invoke the summary route as the admitted owner with explicit query parameters. */
+async function request(route, params, peer = OWNER_PEER) {
   const res = new FakeRes()
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined) search.set(key, value)
   }
-  await route.handler({ method: 'GET', url: `${SUMMARY_PATH}?${search}`, headers: {} }, res)
+  await route.handler({ method: 'GET', url: `${SUMMARY_PATH}?${search}`, headers: {} }, res, peer)
   return res
 }
+
+test('grain route shape: exact, auth required, and it takes the admitted Peer', async () => {
+  const { ctx, dataDir } = await activated({ lines: [] })
+  try {
+    assert.equal(ctx.routes.length, 9)
+    for (const route of ctx.routes) assertRouteDeclaredProtected(route)
+  } finally {
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('grain validation is unreachable for anyone but the owner', async () => {
+  // Every grain probe in this file answers 400 for a bad token. For a caller that is not
+  // the admitted owner the same request answers 403 FIRST, so the fence — not the ledger or
+  // the parameter parser — is what a stranger can observe. 401/503 stay the carrier's.
+  for (const { label, peer } of REFUSALS) {
+    const { ctx, dataDir } = await activated({ peer, lines: [] })
+    try {
+      // Through the carrier adapter, so a refusal never inherits a defaulted owner Peer.
+      const res = new FakeRes()
+      await ctx.dispatch(SUMMARY_PATH, {
+        method: 'GET',
+        url: `${SUMMARY_PATH}?period=total&granularity=hour`,
+        headers: {},
+      }, res)
+      assertFenceRefused(res, `${label}: granularity=hour`)
+    } finally {
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  }
+})
 
 // ---------------------------------------------------------------------------
 // Unit resolution

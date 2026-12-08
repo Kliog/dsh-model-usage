@@ -46,7 +46,8 @@ import {
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  DIST_CLIENT, DIST_HOST, TMP_ROOT, loadHost, makeFakeCtx, mockReq, mockRes, parseJson, tempDshHome,
+  DIST_CLIENT, DIST_HOST, expectOwnerRefusal, GUEST_PEER, TMP_ROOT, loadHost, makeFakeCtx,
+  mockReq, mockRes, parseJson, tempDshHome,
 } from './helpers.mjs'
 import { PACKAGE_VERSION } from './artifacts-paths.mjs'
 
@@ -139,14 +140,14 @@ async function call(handler, method, url = LATEST_PATH) {
 }
 
 /** Fresh isolated DSH_HOME + seeded ledger + activated plugin. */
-async function hostWith(t, config, connection) {
+async function hostWith(t, config, options = {}) {
   const [home, dispose] = tempDshHome(`b9-${unique('home')}`)
   mkdirSync(join(home, 'model-usage'), { recursive: true })
   writeFileSync(join(home, 'model-usage', 'state.json'), `${JSON.stringify({ v: 1, enabledAt: '2026-01-01T00:00:00.000Z' }, null, 2)}\n`)
   writeFileSync(join(home, 'model-usage', 'usage.jsonl'), '')
   t.after(dispose)
   const mod = await loadHost(home)
-  const ctx = makeFakeCtx(connection ? { connection } : {})
+  const ctx = makeFakeCtx(options)
   await mod.apply(ctx, config ?? {})
   return { mod, ctx, home }
 }
@@ -195,9 +196,10 @@ test('the shipped client names neither the retired route nor its removed control
 test('the retired path stays registered so the answer is a deliberate 410, not a router 404', { skip: hostReady ? false : skip }, async t => {
   const { ctx } = await hostWith(t, {})
   const paths = ctx.__routes.map(r => r?.path).sort()
-  const expected = [SUMMARY_PATH, PREVIEW_PATH, LATEST_PATH, VERSIONS_PATH, METADATA_PATH, REMOTE_PREVIEW, REMOTE_STATUS].sort()
+  const expected = [SUMMARY_PATH, PREVIEW_PATH, LATEST_PATH, VERSIONS_PATH, METADATA_PATH, REMOTE_PREVIEW, REMOTE_STATUS,
+    '/api/dsh-model-usage/remote-update/releases', '/api/dsh-model-usage/remote-update/release-preview'].sort()
   if (JSON.stringify(paths) !== JSON.stringify(expected)) {
-    throw new Error(`0.2.11 registers exactly seven routes: got ${JSON.stringify(paths)}`)
+    throw new Error(`0.2.13 registers exactly nine routes (7 retained + 2 GitHub Releases): got ${JSON.stringify(paths)}`)
   }
   const latest = routeFor(ctx, LATEST_PATH)
   if (latest.kind !== 'exact') throw new Error(`the retired route must stay exact, got ${latest.kind}`)
@@ -225,13 +227,23 @@ test('every method on the retired path answers 410 {error:retired,message}, neve
   if (withQuery.statusCode !== 410) throw new Error(`a query string must not revive the scan: ${withQuery.statusCode}`)
 })
 
-test('the connection fence runs before the 410 and answers with an empty body', { skip: hostReady ? false : skip }, async t => {
-  for (const rejection of [401, 403]) {
-    const { ctx } = await hostWith(t, {}, { requestRejection: () => rejection })
-    const res = await call(routeFor(ctx, LATEST_PATH).handler, 'GET')
-    if (res.statusCode !== rejection) throw new Error(`fence ${rejection}: got ${res.statusCode}`)
-    if (res.body !== null) throw new Error(`fence ${rejection} must answer empty, got ${JSON.stringify(res.body)}`)
+test('auth precedes the 410: the carrier denies an unadmitted request, and the handler fails closed', { skip: hostReady ? false : skip }, async t => {
+  // 0.2.14: `connection.requestRejection` no longer exists on this runtime, so the plugin cannot
+  // answer 401/403 itself and must not try. The carrier denies before the handler; the handler's
+  // own obligation is a fail-closed 403 for a missing peer or a non-owner, still before the 410.
+  const { ctx } = await hostWith(t, {}, { peer: 'none' })
+  const carrier = await call(routeFor(ctx, LATEST_PATH).handler, 'GET')
+  if (carrier.statusCode !== 503) throw new Error(`an unadmitted request must not reach the 410: got ${carrier.statusCode}`)
+
+  const admitted = await hostWith(t, {})
+  const route = routeFor(admitted.ctx, LATEST_PATH)
+  for (const [label, peer] of [['missing peer', undefined], ['non-owner principal', GUEST_PEER]]) {
+    const res = mockRes()
+    await route.rawHandler(mockReq('GET', LATEST_PATH), res, peer)
+    expectOwnerRefusal(res, `retired route ${label}`)
   }
+  const retired = await call(route.handler, 'GET')
+  if (retired.statusCode !== 410) throw new Error(`the admitted owner must still get the 410, got ${retired.statusCode}`)
 })
 
 // ---------------------------------------------------------------------------
